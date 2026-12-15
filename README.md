@@ -120,6 +120,14 @@ to Windows on its own, and the log says why:
 - **If the taskbar's frame doesn't fill its window** (Insider builds only),
   the dock fits it again, and if that doesn't take, stops trimming the
   window to the dock, so whatever the taskbar shows stays visible.
+- **If the taskbar can't be seen**, because Windows moved its content out of
+  the dock's strip or out of its window, the dock stops trimming the window,
+  then gives auto-hide back to Windows, and then the whole taskbar.
+- **If the dock finds no taskbar it knows** within about 25 seconds, the
+  taskbar is left to Windows, at its normal size and settings.
+- **The mod never waits on a stuck taskbar** for more than a few seconds, so
+  turning it off always works, and a watchdog logs what the taskbar was doing
+  if it stops responding.
 
 Both are under "Compatibility" in the settings. "Insider Build Support" can
 also be set to Always On, or Off. If something looks wrong on an Insider
@@ -403,8 +411,11 @@ If something glitches or looks wrong:
 1. Make sure no other taskbar mods are turned on in Windhawk.
 2. Restart your computer, with this mod still on.
 3. On an Insider build, if the taskbar disappears or the dock steps aside,
-   check the mod's log for "Safety net" lines, which say what happened.
-   Saving the mod's settings makes it try again.
+   check the mod's log for "Safety net" and "Watchdog" lines, which say what
+   happened, and the "Status" line, written 10 seconds after the taskbar is
+   found. Saving the mod's settings makes it try again. If Explorer is stuck
+   and Windhawk's log can't be opened, Microsoft's free DebugView tool shows
+   the mod's log as it's written.
 4. If it's the app icons, try turning off "Squircle Icons", or "Use High
    Resolution Icons" if apps' custom icons don't show up.
 
