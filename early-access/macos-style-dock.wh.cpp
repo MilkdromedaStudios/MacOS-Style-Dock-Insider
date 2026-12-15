@@ -2,7 +2,7 @@
 // @id              macos-style-dock
 // @name            MacOS Style Dock
 // @description     Turns the Windows 11 taskbar into a macOS-style dock with magnifying icons
-// @version         1.3.0
+// @version         1.3.1
 // @author          Zach Vaughn
 // @github          https://github.com/zachvdev
 // @include         explorer.exe
@@ -13776,11 +13776,32 @@ void WINAPI CTaskListThumbnailWnd_LayoutThumbnails_Hook(void* pThis) {
     g_placingThumbnails = outer;
 }
 
+bool KeepTaskbarShown();
+
+// How far up to move taskbar window `w`, placed at `rect`, for its bottom to be
+// its screen's: Windows may place a shown taskbar by the stock height, leaving
+// the dock's taller window, and the dock at its bottom, below the screen. 0
+// when it's in place, or slid away (mostly off the screen).
+LONG TaskbarBelowScreen(HWND w, RECT const& rect) {
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfo(MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST), &mi)) return 0;
+    LONG below = rect.bottom - mi.rcMonitor.bottom;
+    LONG shown = mi.rcMonitor.bottom - rect.top;
+    if (below <= 1 || shown <= MulDiv(8, GetDpiForWindow(w), 96)) return 0;
+    return below;
+}
+
 using SetWindowPos_t = decltype(&SetWindowPos);
 SetWindowPos_t SetWindowPos_Original;
 BOOL WINAPI SetWindowPos_Hook(HWND hWnd, HWND after, int X, int Y, int cx, int cy, UINT flags) {
     WCHAR cls[32];
     RECT rect;
+    if (!(flags & SWP_NOMOVE) && !g_unloading && g_taskbarHeight > 0 && KeepTaskbarShown() &&
+        IsTaskbarWindow(hWnd) && GetWindowRect(hWnd, &rect)) {
+        int height = (flags & SWP_NOSIZE) ? rect.bottom - rect.top : cy;
+        int width = (flags & SWP_NOSIZE) ? rect.right - rect.left : cx;
+        Y -= TaskbarBelowScreen(hWnd, {X, Y, X + width, Y + height});
+    }
     if (g_placingThumbnails && !g_unloading && !(flags & SWP_NOMOVE) &&
         GetClassName(hWnd, cls, ARRAYSIZE(cls)) && !_wcsicmp(cls, L"TaskListThumbnailWnd") &&
         GetWindowRect(hWnd, &rect)) {
@@ -14111,6 +14132,19 @@ CSecondaryTray__AutoHide_t CSecondaryTray__AutoHide_Original;
 // Windows has hidden the taskbar anyway (as some Insider builds may), or while
 // it's on another edge (see SAFETY NET). Otherwise the dock stays as Windows
 // lays the taskbar out, and a setting left on by an earlier session is put back.
+// With auto-hide on, which the dock uses, Windows places a shown taskbar by
+// its minimum height: the dock's, so its window isn't left hanging below the
+// screen (as in m417z's "Taskbar height and icon size").
+using TrayUI_GetMinSize_t = void(WINAPI*)(void* pThis, HMONITOR monitor, SIZE* size);
+TrayUI_GetMinSize_t TrayUI_GetMinSize_Original;
+void WINAPI TrayUI_GetMinSize_Hook(void* pThis, HMONITOR monitor, SIZE* size) {
+    TrayUI_GetMinSize_Original(pThis, monitor, size);
+    if (!size || g_unloading || g_taskbarHeight <= 0 || StandingAside()) return;
+    UINT dpiX = 96, dpiY = 96;
+    if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpiX, &dpiY))) dpiY = 96;
+    size->cy = MulDiv(g_taskbarHeight, dpiY, 96);
+}
+
 bool KeepTaskbarShown() {
     return !g_unloading && TrayUI__Hide_Original &&
            (CSecondaryTray__AutoHide_Original || !g_hasSecondaryTaskbar) && !g_autoHideUnsafe &&
@@ -14673,6 +14707,25 @@ void CheckTaskView() {
     }
 }
 
+// Windows may move the taskbar without SetWindowPos (see TaskbarBelowScreen).
+// Every second, whether or not the safety net is on.
+void CheckPosition() {
+    if (g_taskbarHeight <= 0 || !KeepTaskbarShown()) return;
+    ForEachTaskbarWindow([](HWND tb, bool) {
+        RECT r;
+        if (!IsWindowVisible(tb) || !GetWindowRect(tb, &r)) return;
+        LONG below = TaskbarBelowScreen(tb, r);
+        if (!below) return;
+        static int logged = 0;
+        if (logged++ < 3) {
+            Wh_Log(L"Safety net: the taskbar was %ld pixels below the screen; moved back up",
+                   below);
+        }
+        SetWindowPos(tb, nullptr, r.left, r.top - below, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    });
+}
+
 void SafetyCheck() {
     TaskbarStep step(L"SafetyCheck");
     if (g_unloading || !g_settings.safetyNet) return;
@@ -14753,6 +14806,7 @@ LRESULT CALLBACK ModWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam
                 return 0;
             }
             if (wParam == kSafetyTimer) {
+                if (!g_unloading) Try(CheckPosition, L"Taskbar position");
                 SafetyCheck();
                 return 0;
             }
@@ -14821,6 +14875,8 @@ bool HookTaskbarDllSymbols() {
          &TrayUI__StuckTrayChange_Original},
         {{LR"(public: void __cdecl TrayUI::_HandleSettingChange(struct HWND__ *,unsigned int,unsigned __int64,__int64))"},
          &TrayUI__HandleSettingChange_Original, TrayUI__HandleSettingChange_Hook},
+        {{LR"(public: virtual void __cdecl TrayUI::GetMinSize(struct HMONITOR__ *,struct tagSIZE *))"},
+         &TrayUI_GetMinSize_Original, TrayUI_GetMinSize_Hook, true},
         // Maximized windows
         {{LR"(public: void __cdecl TrayUI::_Hide(void))"},
          &TrayUI__Hide_Original, TrayUI__Hide_Hook, true},
