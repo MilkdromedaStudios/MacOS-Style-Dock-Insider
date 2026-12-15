@@ -251,9 +251,9 @@ mod's log says why, whenever the frosted glass is used instead.
 - **Start** is at the front of the dock, with Windows' icon or your own; the
   Windows key and the bottom left hot corner open it too. Turn on "Hide
   Windows Start Button" to take it out of the dock.
-- **Search** is an icon in the dock, Windows' search box being shown as its
-  icon while the mod is on ("Search as a Dock Icon"). Windows' own setting is
-  put back when the mod is turned off.
+- **Search** is an icon before the Recycle Bin that opens Windows Search, as
+  Win+S does ("Search as a Dock Icon"). Windows' own search box, which newer
+  taskbars lay out apart from the dock, is hidden while it's on.
 - **The System Tray button**, just before the Recycle Bin, slides the system
   tray in and keeps it there until it's clicked again ("System Tray Button").
   It's there while the bottom right corner slides the tray in.
