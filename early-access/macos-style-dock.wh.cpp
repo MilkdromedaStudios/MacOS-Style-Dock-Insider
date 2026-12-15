@@ -2,7 +2,7 @@
 // @id              macos-style-dock
 // @name            MacOS Style Dock
 // @description     Turns the Windows 11 taskbar into a macOS-style dock with magnifying icons
-// @version         1.2.9
+// @version         1.3.0
 // @author          Zach Vaughn
 // @github          https://github.com/zachvdev
 // @include         explorer.exe
@@ -7556,11 +7556,48 @@ constexpr UINT kMaximizedCheckMs = 50;
 std::vector<HWINEVENTHOOK> g_windowEventHooks;
 bool g_maximizedCheckPending = false;
 
+// Whether process `pid` is one of the shell's own, whose windows (some of them
+// invisible and as big as the screen, on newer builds) are no apps.
+bool IsShellProcess(DWORD pid) {
+    static std::unordered_map<DWORD, bool> cache;
+    if (auto it = cache.find(pid); it != cache.end()) return it->second;
+    if (cache.size() > 512) cache.clear();
+    bool shell = false;
+    if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        WCHAR path[MAX_PATH];
+        DWORD size = ARRAYSIZE(path);
+        if (QueryFullProcessImageName(process, 0, path, &size)) {
+            PCWSTR name = wcsrchr(path, L'\\');
+            name = name ? name + 1 : path;
+            for (PCWSTR host :
+                 {L"ShellExperienceHost.exe", L"StartMenuExperienceHost.exe", L"SearchHost.exe",
+                  L"SearchApp.exe", L"ShellHost.exe", L"TextInputHost.exe", L"LockApp.exe",
+                  L"Widgets.exe", L"WidgetBoard.exe",
+                  L"dwm.exe", L"ctfmon.exe"}) {
+                if (!_wcsicmp(name, host)) shell = true;
+            }
+        }
+        CloseHandle(process);
+    }
+    cache[pid] = shell;
+    return shell;
+}
+
 bool IsAppWindow(HWND w) {
     if (!IsWindowVisible(w) || IsIconic(w)) return false;
-    if (GetWindowLongPtr(w, GWL_EXSTYLE) & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) return false;
+    LONG_PTR exStyle = GetWindowLongPtr(w, GWL_EXSTYLE);
+    if (exStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) return false;
+    // Owned windows (dialogs, popups) go with their owner, as in Alt+Tab.
+    if (GetWindow(w, GW_OWNER) && !(exStyle & WS_EX_APPWINDOW)) return false;
     BOOL cloaked = FALSE;  // on another desktop, or a closed shell panel
     if (SUCCEEDED(DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) {
+        return false;
+    }
+    // Fully see-through.
+    BYTE alpha = 255;
+    DWORD flags = 0;
+    if ((exStyle & WS_EX_LAYERED) && GetLayeredWindowAttributes(w, nullptr, &alpha, &flags) &&
+        (flags & LWA_ALPHA) && alpha == 0) {
         return false;
     }
     WCHAR cls[64];
@@ -7570,7 +7607,35 @@ bool IsAppWindow(HWND w) {
                          kWindowClass}) {
         if (!wcscmp(cls, shell)) return false;
     }
-    return true;
+    // Explorer's own windows (this process): only File Explorer's, and others
+    // with a title bar. The taskbar's helpers, whatever their class, aren't.
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId()) {
+        return !wcscmp(cls, L"CabinetWClass") ||
+               (GetWindowLongPtr(w, GWL_STYLE) & WS_CAPTION) == WS_CAPTION;
+    }
+    return !IsShellProcess(pid);
+}
+
+// Logs window `w` the dock made way for, once each, so a bug report says what
+// it was.
+void NoteMakingWay(HWND w, RECT const& r) {
+    static HWND last = nullptr;
+    if (w == last) return;
+    last = w;
+    WCHAR cls[128] = L"", path[MAX_PATH] = L"";
+    GetClassName(w, cls, ARRAYSIZE(cls));
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        DWORD size = ARRAYSIZE(path);
+        QueryFullProcessImageName(process, 0, path, &size);
+        CloseHandle(process);
+    }
+    PCWSTR name = wcsrchr(path, L'\\');
+    Wh_Log(L"The dock slides away for window %p, class \"%s\" of %s, at (%ld,%ld)-(%ld,%ld)", w,
+           cls, name ? name + 1 : path, r.left, r.top, r.right, r.bottom);
 }
 
 // Snapped by Windows, as in Snap layouts (on builds that can tell).
@@ -7662,6 +7727,7 @@ bool IsWindowMaximized() {
                              IsAboveExplorer(w);
                 if (covered || stuck) {
                     search.found = true;
+                    NoteMakingWay(w, r);
                     return FALSE;
                 }
             }
@@ -7820,6 +7886,8 @@ void SetTaskViewOpen(HWND w) {
     if ((w != nullptr) == g_taskViewOpen) return;
     g_taskViewWindow = w;
     g_taskViewOpen = w != nullptr;
+    Wh_Log(L"Task View %s; the dock %s", w ? L"opened" : L"closed",
+           w ? L"hides" : L"comes back");
     g_dockRevealed = false;
     g_dockAwayTicks = 0;
     ScheduleOverWindows(false);  // the clip
@@ -14506,14 +14574,16 @@ void LogStatus(HWND tb) {
     DeleteObject(rgn);
     Wh_Log(L"Status: build %s, Insider support %s, taskbar (%d,%d)-(%d,%d) %s, clip %s "
            L"(%d,%d)-(%d,%d), height %d, frames found %d, hide hooks %d/%d, managing auto-hide "
-           L"%d, standing aside %d (edge %d, failed %d), unsafe auto-hide %d layout %d clip %d",
+           L"%d, standing aside %d (edge %d, failed %d), unsafe auto-hide %d layout %d clip %d, "
+           L"dock hidden %d (setting %d, window covering %d, Task View %d)",
            Compat::BuildKey().c_str(), Compat::Active() ? L"on" : L"off", r.left, r.top, r.right,
            r.bottom, IsWindowVisible(tb) ? L"visible" : L"hidden",
            kind == ERROR ? L"none" : L"set", box.left, box.top, box.right, box.bottom,
            g_taskbarHeight, g_framesSeen.load(), TrayUI__Hide_Original != nullptr,
            CSecondaryTray__AutoHide_Original != nullptr, (int)g_managingAutoHide,
            StandingAside(), (bool)g_offBottom, (bool)g_dockFailed, (bool)g_autoHideUnsafe,
-           (bool)g_layoutUnsafe, (bool)g_clipUnsafe);
+           (bool)g_layoutUnsafe, (bool)g_clipUnsafe, DockHidden(), (int)g_settings.autoHide,
+           (bool)g_windowMaximized, g_taskViewOpen);
 }
 
 DWORD WINAPI WatchdogThread(void*) {
@@ -14581,6 +14651,28 @@ void StopWatchdog() {
     g_watchdogThread = g_watchdogStop = nullptr;
 }
 
+// Task View hides the dock while it's open. If a build keeps its window shown
+// once it's closed, the dock would stay hidden: once Task View's window has
+// been gone or in the background for 3 seconds, it's taken as closed.
+int g_taskViewAwayChecks = 0;
+
+void CheckTaskView() {
+    if (!g_taskViewOpen) {
+        g_taskViewAwayChecks = 0;
+        return;
+    }
+    HWND w = g_taskViewWindow;
+    HWND foreground = GetForegroundWindow();
+    if (foreground) foreground = GetAncestor(foreground, GA_ROOT);
+    bool away = !IsWindow(w) || !IsTaskViewWindow(w) || foreground != w;
+    g_taskViewAwayChecks = away ? g_taskViewAwayChecks + 1 : 0;
+    if (g_taskViewAwayChecks >= 3) {
+        g_taskViewAwayChecks = 0;
+        Wh_Log(L"Safety net: Task View's window stayed after it closed on this build");
+        SetTaskViewOpen(nullptr);
+    }
+}
+
 void SafetyCheck() {
     TaskbarStep step(L"SafetyCheck");
     if (g_unloading || !g_settings.safetyNet) return;
@@ -14588,6 +14680,7 @@ void SafetyCheck() {
     Try(CheckAutoHide, L"Safety net: auto-hide");
     Try(CheckLayout, L"Safety net: layout");
     Try(CheckShown, L"Safety net: shown");
+    Try(CheckTaskView, L"Safety net: Task View");
 }
 
 // Cleared as the settings are saved, so whatever the safety net gave back to
