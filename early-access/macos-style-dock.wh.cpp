@@ -2,7 +2,7 @@
 // @id              macos-style-dock
 // @name            MacOS Style Dock
 // @description     Turns the Windows 11 taskbar into a macOS-style dock with magnifying icons
-// @version         1.2.8
+// @version         1.2.9
 // @author          Zach Vaughn
 // @github          https://github.com/zachvdev
 // @include         explorer.exe
@@ -149,6 +149,14 @@ to Windows on its own, and the log says why:
 - **If the taskbar's frame doesn't fill its window** (Insider builds only),
   the dock fits it again, and if that doesn't take, stops trimming the
   window to the dock, so whatever the taskbar shows stays visible.
+- **If the taskbar can't be seen**, because Windows moved its content out of
+  the dock's strip or out of its window, the dock stops trimming the window,
+  then gives auto-hide back to Windows, and then the whole taskbar.
+- **If the dock finds no taskbar it knows** within about 25 seconds, the
+  taskbar is left to Windows, at its normal size and settings.
+- **The mod never waits on a stuck taskbar** for more than a few seconds, so
+  turning it off always works, and a watchdog logs what the taskbar was doing
+  if it stops responding.
 
 Both are under "Compatibility" in the settings. "Insider Build Support" can
 also be set to Always On, or Off. If something looks wrong on an Insider
@@ -559,8 +567,11 @@ If something glitches or looks wrong:
 1. Make sure no other taskbar mods are turned on in Windhawk.
 2. Restart your computer, with this mod still on.
 3. On an Insider build, if the taskbar disappears or the dock steps aside,
-   check the mod's log for "Safety net" lines, which say what happened.
-   Saving the mod's settings makes it try again.
+   check the mod's log for "Safety net" and "Watchdog" lines, which say what
+   happened, and the "Status" line, written 10 seconds after the taskbar is
+   found. Saving the mod's settings makes it try again. If Explorer is stuck
+   and Windhawk's log can't be opened, Microsoft's free DebugView tool shows
+   the mod's log as it's written.
 4. If it's the app icons, try turning off "Squircle Icons", or "Use High
    Resolution Icons" if apps' custom icons don't show up.
 
@@ -1743,6 +1754,34 @@ HWND FindTaskbar() {
 
 using RunProc_t = void (*)(void*);
 
+// What the taskbar's thread is doing in the mod, for the log when it's stuck.
+std::atomic<PCWSTR> g_taskbarStep = L"nothing of the mod's";
+
+struct TaskbarStep {
+    PCWSTR previous;
+    explicit TaskbarStep(PCWSTR step) : previous(g_taskbarStep.exchange(step)) {}
+    ~TaskbarStep() { g_taskbarStep = previous; }
+    TaskbarStep(const TaskbarStep&) = delete;
+    TaskbarStep& operator=(const TaskbarStep&) = delete;
+};
+
+// Waits at most this long for a window's thread, so a stuck taskbar never
+// leaves Windhawk (or Explorer's other threads) waiting on it.
+constexpr UINT kWindowThreadTimeoutMs = 5000;
+
+// A message sent to taskbar window `hWnd`, given up after `timeoutMs` or at
+// once if its thread is hung. False when it wasn't handled.
+bool SendTimed(HWND hWnd, UINT msg, WPARAM w, LPARAM l, LRESULT* result = nullptr,
+               UINT timeoutMs = kWindowThreadTimeoutMs) {
+    DWORD_PTR r = 0;
+    bool ok = SendMessageTimeout(hWnd, msg, w, l, SMTO_ABORTIFHUNG | SMTO_BLOCK, timeoutMs, &r);
+    if (result) *result = (LRESULT)r;
+    if (!ok) Wh_Log(L"Message %X to window %p wasn't handled in time", msg, hWnd);
+    return ok;
+}
+
+// False if the window's thread didn't run `proc` in time (it then never
+// does: the hook is gone).
 bool RunFromWindowThread(HWND hWnd, RunProc_t proc, void* param) {
     static const UINT msg = RegisterWindowMessage(L"Windhawk_RunFromWindowThread_" WH_MOD_ID);
     struct Param { RunProc_t proc; void* param; };
@@ -1765,10 +1804,20 @@ bool RunFromWindowThread(HWND hWnd, RunProc_t proc, void* param) {
         },
         nullptr, tid);
     if (!hook) return false;
-    Param p{proc, param};
-    SendMessage(hWnd, msg, 0, (LPARAM)&p);
+    // On the heap: if the wait runs out while the thread is running it, it's
+    // left to that thread rather than freed under it.
+    auto* p = new Param{proc, param};
+    DWORD_PTR r;
+    bool ran = SendMessageTimeout(hWnd, msg, 0, (LPARAM)p, SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                                  kWindowThreadTimeoutMs, &r);
     UnhookWindowsHookEx(hook);
-    return true;
+    if (ran) {
+        delete p;
+    } else {
+        Wh_Log(L"The taskbar's thread didn't respond in %u ms (in %s)", kWindowThreadTimeoutMs,
+               g_taskbarStep.load());
+    }
+    return ran;
 }
 
 // Calls f(el) for elements under `parent`, `depth` levels down. False skips children.
@@ -2060,6 +2109,13 @@ std::atomic<bool> g_autoHideUnsafe = false;
 std::atomic<bool> g_layoutUnsafe = false;
 std::atomic<bool> g_offBottom = false;
 std::atomic<bool> g_hasSecondaryTaskbar = false;
+// Set by the watchdog (see SAFETY NET): the dock didn't start, or can't be
+// seen, on this Windows, so the taskbar is left entirely to Windows.
+std::atomic<bool> g_dockFailed = false;
+std::atomic<int> g_framesSeen = 0;  // taskbar frames found since loading
+
+// Whether the dock leaves the taskbar to Windows for now.
+bool StandingAside() { return g_offBottom || g_dockFailed; }
 
 // =============================================================================
 // SHELL JOBS
@@ -10494,7 +10550,7 @@ void MarkPlatesDirty() {
 // hooks, as the taskbar doesn't like its tree changing while it updates.
 void RefreshPlates() {
     Try(ScanTaskbars, L"ScanTaskbars");
-    if (g_offBottom) return;  // left to Windows (see SAFETY NET)
+    if (StandingAside()) return;  // left to Windows (see SAFETY NET)
     for (auto& b : *g_buttons) {
         if (auto el = b.element.get()) Try([&] { EnsurePlate(el); }, L"EnsurePlate");
     }
@@ -11028,6 +11084,7 @@ bool FullScreenAppOn(HMONITOR monitor, RECT const& m) {
 }
 
 void OnPollTimer() {
+    TaskbarStep step(L"OnPollTimer");
     POINT p;
     if (g_unloading || !GetCursorPos(&p)) return;
     HMONITOR monitor = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
@@ -11485,7 +11542,7 @@ void GiveBackWindowsSlides() {
 
 // Everything the mod changes in one button. Safe to call again.
 void ProcessButton(wux::FrameworkElement const& button) {
-    if (g_offBottom) return;  // left to Windows (see SAFETY NET)
+    if (StandingAside()) return;  // left to Windows (see SAFETY NET)
     UpdateStartHidden(button);
     Button& b = TrackButton(button);
     ApplySpacing(button);
@@ -11527,6 +11584,7 @@ void NoteTaskbarFrame(wux::FrameworkElement const& frame) {
         if (f.get() == frame) return;
     }
     g_frames.push_back(winrt::make_weak(frame));
+    if (g_framesSeen++ == 0) Wh_Log(L"Found the taskbar's frame");
     MarkPlatesDirty();
     ScheduleOverWindows(true);
     UpdatePolling();
@@ -12063,11 +12121,12 @@ void NoteElementKind(winrt::hstring const& type) {
 }
 
 void ScanTaskbars() {
+    TaskbarStep step(L"ScanTaskbars");
     std::erase_if(g_frames, [](auto& f) { return !f.get(); });
     g_buttons->remove_if([](Button const& b) { return !b.element.get(); });
     ForgetGoneOverrides();
     ForgetGoneIndicators();
-    if (g_offBottom) return;  // left to Windows (see SAFETY NET)
+    if (StandingAside()) return;  // left to Windows (see SAFETY NET)
 
     for (auto& f : g_frames) {
         auto frame = f.get();
@@ -12223,6 +12282,7 @@ bool TraysShown() { return g_trayDecor && g_settings.trayMatchDock && TrayShown(
 // thread has a new picture (kGlassFrameMessage). A dock slid away or a tray
 // slid out keeps what it last drew, to come back with.
 void GlassTick() {
+    TaskbarStep step(L"GlassTick");
     if (!GlassWanted()) return GlassShutdown();
     ReapWorkers();
     g_glassWatching = DocksShown() || TraysShown();
@@ -12841,7 +12901,7 @@ thread_local bool g_inTrayUpdateFrameSize = false;
 // on, the dock's height applies to any of them. Never while the taskbar is on
 // another edge, where it's as wide as this height (see SAFETY NET).
 bool OverrideHeight(int enumTaskbarSize) {
-    if (g_taskbarHeight <= 0 || g_offBottom) return false;
+    if (g_taskbarHeight <= 0 || StandingAside()) return false;
     if (enumTaskbarSize == 1 || enumTaskbarSize == 2) return true;
     return Compat::Active() && enumTaskbarSize >= 0 && enumTaskbarSize <= 8;
 }
@@ -12855,21 +12915,28 @@ bool OverrideHeight(int enumTaskbarSize) {
 bool IsRuntimeClass(void* pThis, std::wstring_view className) {
     void* abi = pThis ? *(void**)pThis : nullptr;
     if (!abi) return false;
-    // Keyed by vtable, so each interface's class is asked for once.
+    void* vtable = *(void**)abi;
+    // Keyed by vtable, so each interface's class is asked for once. Nothing is
+    // held while asking: the object may be another apartment's, whose call
+    // pumps messages, which can come back here.
     static std::mutex mutex;
     static std::unordered_map<void*, winrt::hstring> cache;
-    std::lock_guard lock(mutex);
-    auto [it, inserted] = cache.try_emplace(*(void**)abi);
-    if (inserted) {
-        Try([&] {
-            it->second = winrt::get_class_name(*reinterpret_cast<wf::IInspectable*>(pThis));
-        });
+    {
+        std::lock_guard lock(mutex);
+        if (auto it = cache.find(vtable); it != cache.end()) return it->second == className;
     }
-    return it->second == className;
+    thread_local bool asking = false;
+    if (asking) return false;
+    asking = true;
+    winrt::hstring name;
+    Try([&] { name = winrt::get_class_name(*reinterpret_cast<wf::IInspectable*>(pThis)); });
+    asking = false;
+    std::lock_guard lock(mutex);
+    return cache.try_emplace(vtable, name).first->second == className;
 }
 
 int OverrideTaskbarSize(void* pThis, int enumTaskbarSize) {
-    if (g_unloading || g_offBottom || g_taskbarHeight <= 0 || enumTaskbarSize != 0 ||
+    if (g_unloading || StandingAside() || g_taskbarHeight <= 0 || enumTaskbarSize != 0 ||
         !IsRuntimeClass(pThis, L"WindowsUdk.UI.Shell.TaskbarSettings")) {
         return enumTaskbarSize;
     }
@@ -12949,7 +13016,7 @@ void WINAPI TaskbarConfiguration_UpdateFrameSize_Hook(void* pThis) {
 
 VoidMethod_t Event_operator_call_Original;
 void WINAPI Event_operator_call_Hook(void* pThis) {
-    if (g_updatingFrameSize && g_taskbarHeight > 0 && !g_offBottom &&
+    if (g_updatingFrameSize && g_taskbarHeight > 0 && !StandingAside() &&
         *g_updatingFrameSize >= 0 && *g_updatingFrameSize <= 4096) {
         *g_updatingFrameSize = g_taskbarHeight;
     }
@@ -13242,14 +13309,16 @@ void WINAPI TrayUI__HandleSettingChange_Hook(void* pThis, void* p1, void* p2, vo
 void ApplyTaskbarHeight() {
     HWND tb = FindTaskbar();
     if (!tb) return;
+    TaskbarStep step(L"ApplyTaskbarHeight");
     g_applyingHeight = true;
-    SendMessage(tb, WM_SETTINGCHANGE, SPI_SETLOGICALDPIOVERRIDE, 0);
+    bool sent = SendTimed(tb, WM_SETTINGCHANGE, SPI_SETLOGICALDPIOVERRIDE, 0);
     g_applyingHeight = false;
+    if (!sent) return;
 
     // Reloads the icons, at the new resolution.
     HWND rebar = FindWindowEx(tb, nullptr, L"ReBarWindow32", nullptr);
     HWND taskSw = rebar ? FindWindowEx(rebar, nullptr, L"MSTaskSwWClass", nullptr) : nullptr;
-    if (taskSw) SendMessage(taskSw, 0x452, 3, 0);
+    if (taskSw) SendTimed(taskSw, 0x452, 3, 0);
 }
 
 // =============================================================================
@@ -13264,7 +13333,8 @@ GetDouble_t TaskbarConfiguration_GetIconHeightInViewPixels_Original;
 double WINAPI TaskbarConfiguration_GetIconHeightInViewPixels_Hook(void* pThis) {
     double height = TaskbarConfiguration_GetIconHeightInViewPixels_Original(pThis);
     // 16 = "small taskbar buttons", which isn't supported.
-    if (g_size.iconLoadSize <= 0 || g_offBottom || g_inTaskbarFrameGetMetrics || height <= 16) {
+    if (g_size.iconLoadSize <= 0 || StandingAside() || g_inTaskbarFrameGetMetrics ||
+        height <= 16) {
         return height;
     }
     return g_size.iconLoadSize;
@@ -13364,7 +13434,7 @@ void WINAPI TaskListButton_OverlayIcon_Hook(void* pThis, void* stream) {
 
 template <auto& Original>
 void WINAPI DockIconHeight_Hook(void* pThis, double height) {
-    if (DockSizesIcons() && height > 16 && !g_offBottom) height = g_size.icon;
+    if (DockSizesIcons() && height > 16 && !StandingAside()) height = g_size.icon;
     Original(pThis, height);
 }
 
@@ -13976,20 +14046,26 @@ CSecondaryTray__AutoHide_t CSecondaryTray__AutoHide_Original;
 bool KeepTaskbarShown() {
     return !g_unloading && TrayUI__Hide_Original &&
            (CSecondaryTray__AutoHide_Original || !g_hasSecondaryTaskbar) && !g_autoHideUnsafe &&
-           !g_offBottom;
+           !StandingAside();
 }
 
 void ApplyAutoHide() {
     HWND tb = FindTaskbar();
     if (!tb) return;
+    TaskbarStep step(L"ApplyAutoHide");
     if (KeepTaskbarShown()) {
         if (!g_managingAutoHide) {
-            g_autoHideBefore = SendMessage(tb, kTraySettingMessage, kTraySettingAutoHideGet, 0);
+            LRESULT before;
+            if (!SendTimed(tb, kTraySettingMessage, kTraySettingAutoHideGet, 0, &before)) return;
+            g_autoHideBefore = before;
             g_managingAutoHide = true;
         }
-        SendMessage(tb, kTraySettingMessage, kTraySettingAutoHideSet, TRUE);
+        SendTimed(tb, kTraySettingMessage, kTraySettingAutoHideSet, TRUE);
     } else if (g_managingAutoHide) {
-        SendMessage(tb, kTraySettingMessage, kTraySettingAutoHideSet, g_autoHideBefore);
+        if (!SendTimed(tb, kTraySettingMessage, kTraySettingAutoHideSet, g_autoHideBefore)) {
+            Wh_Log(L"Windows' auto-hide setting couldn't be put back; it's tried again next time");
+            return;
+        }
         g_managingAutoHide = false;
     }
     Wh_SetIntValue(UserValueName(L"managingAutoHide").c_str(), g_managingAutoHide);
@@ -14027,13 +14103,19 @@ void NoteIconsMoving() {
     ScheduleOverWindows(false);
 }
 
+// Set by the safety net: the dock's strip doesn't show the taskbar's frame.
+std::atomic<bool> g_clipUnsafe = false;
+
+// Whether the taskbar windows are clipped to the dock's strip now.
+bool ClippingTaskbars() {
+    bool rising = g_dockExpanded || IconsMoving() || (LaunchBouncing() && !DockHidden());
+    return KeepTaskbarShown() && !g_layoutUnsafe && !g_clipUnsafe && !rising;
+}
+
 // No region (null) shows the whole window.
 HRGN TaskbarRegion(HWND tb) {
     RECT window;
-    bool rising = g_dockExpanded || IconsMoving() || (LaunchBouncing() && !DockHidden());
-    if (!KeepTaskbarShown() || g_layoutUnsafe || rising || !GetWindowRect(tb, &window)) {
-        return nullptr;
-    }
+    if (!ClippingTaskbars() || !GetWindowRect(tb, &window)) return nullptr;
     int width = window.right - window.left, height = window.bottom - window.top;
     UINT dpi = GetDpiForWindow(tb);
     bool trayShown = TrayShown() && !g_taskViewOpen;
@@ -14139,6 +14221,7 @@ void ScheduleOverWindows(bool autoHide) {
 void StartSafetyNet();
 
 void UpdateOverWindows() {
+    TaskbarStep step(L"UpdateOverWindows");
     int pending = std::exchange(g_overWindowsPending, 0);
     if (g_unloading || !pending) return;
     StartSafetyNet();
@@ -14178,6 +14261,13 @@ void ApplyMagnifyOverWindows() {
 //   its window, which the dock clips to its strip. If it doesn't, the frame is
 //   fitted again; if that doesn't take, the window isn't clipped, so whatever
 //   the taskbar shows can be seen.
+// - What can be seen: the taskbar's frame should be inside its window, and in
+//   the dock's strip of it. Windows may hide the taskbar by moving its content
+//   rather than its window. Out of the strip, the window isn't clipped; out of
+//   the window, auto-hide is left to Windows, and then the whole taskbar.
+// - The watchdog, on a thread of its own: logs a stuck taskbar thread, and
+//   what the dock found. If it found no taskbar to dock to, the taskbar is
+//   left to Windows.
 
 constexpr UINT_PTR kSafetyTimer = 9;
 constexpr UINT kSafetyMs = 1000;
@@ -14228,6 +14318,24 @@ void CheckAutoHide() {
     ScheduleOverWindows(true);  // Windows' own setting back, the clip and app bars gone
 }
 
+// The dock's parts taken off the taskbar as it stands aside (see
+// StandingAside), or put back.
+void ApplyStandingAside() {
+    if (StandingAside()) {
+        g_pointerOver = false;
+        Try(HideLabel);
+        Try([] { BuildRow(nullptr); });  // icons back to their size
+        Try(RemovePlates);
+    } else {
+        Try(ScanTaskbars);
+        MarkPlatesDirty();
+    }
+    g_layoutUnsafe = false;
+    g_misfitChecks = g_fitChecks = 0;
+    ScheduleOverWindows(true);
+    if (g_taskbarHeight > 0) ApplyTaskbarHeight();  // the stock height, or the dock's
+}
+
 void SetOffBottom(bool off, UINT edge) {
     if (off == g_offBottom) return;
     g_offBottom = off;
@@ -14235,19 +14343,20 @@ void SetOffBottom(bool off, UINT edge) {
         Wh_Log(L"Safety net: the taskbar is on the %s edge, and the dock only works at the "
                L"bottom. It's left to Windows until it's back there",
                Compat::EdgeName(edge));
-        g_pointerOver = false;
-        Try(HideLabel);
-        Try([] { BuildRow(nullptr); });  // icons back to their size
-        Try(RemovePlates);
     } else {
         Wh_Log(L"Safety net: the taskbar is at the bottom again; the dock takes it back");
-        Try(ScanTaskbars);
-        MarkPlatesDirty();
     }
-    g_layoutUnsafe = false;
-    g_misfitChecks = g_fitChecks = 0;
-    ScheduleOverWindows(true);
-    if (g_taskbarHeight > 0) ApplyTaskbarHeight();  // the stock height there, the dock's here
+    ApplyStandingAside();
+}
+
+// The taskbar left to Windows until this mod's settings are next saved. On the
+// taskbar's thread.
+void SetDockFailed(PCWSTR why) {
+    if (g_dockFailed.exchange(true)) return;
+    Wh_Log(L"Safety net: %s. The taskbar is left to Windows on this build (%s) until this "
+           L"mod's settings are next saved",
+           why, Compat::BuildKey().c_str());
+    ApplyStandingAside();
 }
 
 void CheckEdge() {
@@ -14278,7 +14387,7 @@ double FrameShortfall(wux::FrameworkElement const& frame) {
 }
 
 void CheckLayout() {
-    if (!Compat::Active() || g_offBottom || g_taskbarHeight <= 0) {
+    if (!Compat::Active() || StandingAside() || g_taskbarHeight <= 0) {
         g_misfitChecks = g_fitChecks = 0;
         if (g_layoutUnsafe.exchange(false)) ScheduleOverWindows(false);
         return;
@@ -14320,17 +14429,179 @@ void CheckLayout() {
     }
 }
 
+// Where taskbar frame `frame` is, in its window: 0 out of it, 1 in it but out
+// of the dock's strip, 2 in the strip (or not laid out yet).
+int FramePlace(wux::FrameworkElement const& frame) {
+    auto root = frame.XamlRoot();
+    if (!root) return 2;
+    double windowHeight = root.Size().Height, windowWidth = root.Size().Width;
+    double w = frame.ActualWidth(), h = frame.ActualHeight();
+    if (windowHeight <= 0 || w <= 0 || h <= 0) return 2;  // not laid out yet
+    if (frame.Visibility() != wux::Visibility::Visible) return 0;
+    auto b = frame.TransformToVisual(nullptr).TransformBounds({0, 0, (float)w, (float)h});
+    constexpr double kSlack = 4;
+    if (b.Y + b.Height <= kSlack || b.Y >= windowHeight - kSlack || b.X + b.Width <= kSlack ||
+        b.X >= windowWidth - kSlack) {
+        return 0;
+    }
+    double stripTop = windowHeight - StripHeight(96);
+    return b.Y + b.Height > stripTop + kSlack ? 2 : 1;
+}
+
+int g_outOfWindowChecks = 0;
+int g_outOfStripChecks = 0;
+
+void CheckShown() {
+    if (StandingAside() || DockFullyHidden() || g_taskbarHeight <= 0) {
+        g_outOfWindowChecks = g_outOfStripChecks = 0;
+        return;
+    }
+    int place = 2;
+    for (auto& f : g_frames) {
+        if (auto frame = f.get()) place = std::min(place, FramePlace(frame));
+    }
+    g_outOfWindowChecks = place == 0 ? g_outOfWindowChecks + 1 : 0;
+    g_outOfStripChecks = place == 1 && ClippingTaskbars() ? g_outOfStripChecks + 1 : 0;
+
+    if (g_outOfStripChecks >= 3 && !g_clipUnsafe.exchange(true)) {
+        g_outOfStripChecks = 0;
+        Wh_Log(L"Safety net: the taskbar's frame is above the dock's strip on this build, so "
+               L"the taskbar is no longer clipped to it");
+        ScheduleOverWindows(false);
+    }
+    // Moved out of its window, as Windows' auto-hide may do on newer builds:
+    // auto-hide back to Windows first, then the whole taskbar.
+    if (g_outOfWindowChecks == 3 && KeepTaskbarShown()) {
+        g_autoHideUnsafe = true;
+        std::wstring key = Compat::BuildKey();
+        Wh_SetStringValue(UserValueName(kAutoHideUnsafeValue).c_str(), key.c_str());
+        Wh_Log(L"Safety net: the taskbar's content left its window although the dock keeps it "
+               L"shown. Auto-hide is left to Windows on this build (%s) until this mod's "
+               L"settings are next saved",
+               key.c_str());
+        ScheduleOverWindows(true);
+    } else if (g_outOfWindowChecks >= 8) {
+        g_outOfWindowChecks = 0;
+        SetDockFailed(L"the taskbar's content is outside its window");
+    }
+}
+
+// ---- Watchdog ----
+// On a thread of its own, so it sees what the taskbar's thread can't: that
+// thread stuck, or the dock never starting.
+
+constexpr DWORD kWatchdogMs = 2000;
+constexpr ULONGLONG kStatusAfterMs = 10000;   // a summary in the log
+constexpr ULONGLONG kNoFrameAfterMs = 25000;  // no frame found: left to Windows
+HANDLE g_watchdogThread = nullptr;
+HANDLE g_watchdogStop = nullptr;
+std::atomic<bool> g_watchdogRestart = false;
+
+void LogStatus(HWND tb) {
+    RECT r{}, box{};
+    GetWindowRect(tb, &r);
+    HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+    int kind = GetWindowRgn(tb, rgn);
+    if (kind != ERROR) GetRgnBox(rgn, &box);
+    DeleteObject(rgn);
+    Wh_Log(L"Status: build %s, Insider support %s, taskbar (%d,%d)-(%d,%d) %s, clip %s "
+           L"(%d,%d)-(%d,%d), height %d, frames found %d, hide hooks %d/%d, managing auto-hide "
+           L"%d, standing aside %d (edge %d, failed %d), unsafe auto-hide %d layout %d clip %d",
+           Compat::BuildKey().c_str(), Compat::Active() ? L"on" : L"off", r.left, r.top, r.right,
+           r.bottom, IsWindowVisible(tb) ? L"visible" : L"hidden",
+           kind == ERROR ? L"none" : L"set", box.left, box.top, box.right, box.bottom,
+           g_taskbarHeight, g_framesSeen.load(), TrayUI__Hide_Original != nullptr,
+           CSecondaryTray__AutoHide_Original != nullptr, (int)g_managingAutoHide,
+           StandingAside(), (bool)g_offBottom, (bool)g_dockFailed, (bool)g_autoHideUnsafe,
+           (bool)g_layoutUnsafe, (bool)g_clipUnsafe);
+}
+
+DWORD WINAPI WatchdogThread(void*) {
+    ULONGLONG since = 0;  // when the taskbar was first found
+    int stuckPings = 0;
+    bool statusLogged = false;
+    while (WaitForSingleObject(g_watchdogStop, kWatchdogMs) == WAIT_TIMEOUT && !g_unloading) {
+        HWND tb = FindTaskbar();
+        if (!tb || g_watchdogRestart.exchange(false)) {
+            since = 0;
+            statusLogged = false;
+            if (!tb) continue;
+        }
+        if (!since) since = GetTickCount64();
+        DWORD_PTR r;
+        if (!SendMessageTimeout(tb, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, kWatchdogMs,
+                                &r)) {
+            if (++stuckPings == 3) {
+                Wh_Log(L"Watchdog: the taskbar isn't responding; the mod's last step there: %s",
+                       g_taskbarStep.load());
+            }
+            continue;
+        }
+        if (stuckPings >= 3) Wh_Log(L"Watchdog: the taskbar responds again");
+        stuckPings = 0;
+        ULONGLONG up = GetTickCount64() - since;
+        if (!statusLogged && up >= kStatusAfterMs) {
+            statusLogged = true;
+            LogStatus(tb);
+        }
+        if (up >= kNoFrameAfterMs && g_framesSeen == 0 && g_taskbarHeight > 0 &&
+            g_settings.safetyNet && !StandingAside()) {
+            RunFromWindowThread(
+                tb,
+                [](void*) {
+                    SetDockFailed(L"no taskbar the dock knows was found (this build's taskbar "
+                                  L"may be built differently)");
+                },
+                nullptr);
+        }
+    }
+    return 0;
+}
+
+void StartWatchdog() {
+    if (g_watchdogThread) return;
+    g_watchdogStop = CreateEvent(nullptr, TRUE, FALSE, nullptr);
+    if (!g_watchdogStop) return;
+    g_watchdogThread = CreateThread(nullptr, 0, WatchdogThread, nullptr, 0, nullptr);
+    if (!g_watchdogThread) {
+        CloseHandle(g_watchdogStop);
+        g_watchdogStop = nullptr;
+    }
+}
+
+void StopWatchdog() {
+    if (!g_watchdogThread) return;
+    SetEvent(g_watchdogStop);
+    // It may be waiting on the taskbar, a few seconds at most.
+    if (WaitForSingleObject(g_watchdogThread, 3 * kWindowThreadTimeoutMs) != WAIT_OBJECT_0) {
+        Wh_Log(L"Watchdog: didn't stop in time");
+    }
+    CloseHandle(g_watchdogThread);
+    CloseHandle(g_watchdogStop);
+    g_watchdogThread = g_watchdogStop = nullptr;
+}
+
 void SafetyCheck() {
+    TaskbarStep step(L"SafetyCheck");
     if (g_unloading || !g_settings.safetyNet) return;
     Try(CheckEdge, L"Safety net: edge");
     Try(CheckAutoHide, L"Safety net: auto-hide");
     Try(CheckLayout, L"Safety net: layout");
+    Try(CheckShown, L"Safety net: shown");
 }
 
 // Cleared as the settings are saved, so whatever the safety net gave back to
-// Windows is tried again.
-void ResetSafetyNet() {
+// Windows is tried again. The dock's parts are put back only on the taskbar's
+// thread.
+void ResetSafetyNet(bool onTaskbarThread = true) {
     g_hiddenChecks = g_edgeChecks = g_misfitChecks = g_fitChecks = 0;
+    g_outOfWindowChecks = g_outOfStripChecks = 0;
+    g_clipUnsafe = false;
+    g_watchdogRestart = true;
+    if (g_dockFailed.exchange(false)) {
+        Wh_Log(L"Safety net: the dock tries the taskbar again, as the settings were saved");
+        if (onTaskbarThread) ApplyStandingAside();
+    }
     if (g_autoHideUnsafe.exchange(false)) {
         Wh_Log(L"Safety net: the dock keeps the taskbar shown again, as the settings were saved");
     }
@@ -15998,6 +16269,7 @@ void Wh_ModAfterInit() {
     }
     if (g_taskbarHeight > 0) ApplyTaskbarHeight();
     ApplyMagnifyOverWindows();
+    StartWatchdog();  // its log too, whether or not the safety net is on
 }
 
 // Runs before the hooks are removed, which the taskbar needs to go back to its
@@ -16008,6 +16280,7 @@ void Wh_ModBeforeUninit() {
         Menus::UninitHost();
         return;
     }
+    StopWatchdog();
     Menus::RestoreExplorer(true);
     RestoreTaskViews();
 
@@ -16112,7 +16385,7 @@ BOOL Wh_ModSettingsChanged(BOOL* reload) {
     }, nullptr);
     if (!ran) {
         LoadSettings();
-        ResetSafetyNet();
+        ResetSafetyNet(false);
     }
 
     // A new height or icon resolution: the taskbar resizes and reloads icons.
