@@ -248,9 +248,15 @@ mod's log says why, whenever the frosted glass is used instead.
   there, and can't be dragged out of that spot. If it's pinned, this changes
   your pinned apps' order, which stays that way after the mod is turned off.
   To leave your order alone, turn off "Keep File Explorer First".
-- **Start** is hidden from the dock; the Windows key and the bottom left hot
-  corner open it. Turn off "Hide Windows Start Button" to keep it at the
-  front of the dock, with Windows' icon or your own.
+- **Start** is at the front of the dock, with Windows' icon or your own; the
+  Windows key and the bottom left hot corner open it too. Turn on "Hide
+  Windows Start Button" to take it out of the dock.
+- **Search** is an icon in the dock, Windows' search box being shown as its
+  icon while the mod is on ("Search as a Dock Icon"). Windows' own setting is
+  put back when the mod is turned off.
+- **The System Tray button**, just before the Recycle Bin, slides the system
+  tray in and keeps it there until it's clicked again ("System Tray Button").
+  It's there while the bottom right corner slides the tray in.
 - **The Recycle Bin** sits at the far end. Its icon shows when there's
   something in it.
   - Click it to open it.
@@ -325,7 +331,7 @@ artwork looks right at about 20.
 
 ## Hot corners
 
-The Start button (unless you keep it in the dock) and the system tray are
+The Start button (if you hide it from the dock) and the system tray are
 hidden from the dock, and the bottom corners of the screen take their place.
 Push the pointer into a corner to use it. Corners don't react while a mouse
 button is held or a full screen app is running.
