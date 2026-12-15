@@ -328,6 +328,9 @@ whenever the frosted glass is used instead.
   light at the top left to deep at the bottom right, like Windows' logo
   without the gaps; turn on "Start Menu Icon Ignores Squircle" for Windows'
   own logo instead. Or give it your own icon (below).
+- **Search** is an icon before the Recycle Bin that opens Windows Search, as
+  Win+S does ("Search as a Dock Icon"). Windows' own search box, which newer
+  taskbars lay out apart from the dock, is hidden while it's on.
 - **The System Tray button**, just before the Recycle Bin, slides the system
   tray in and keeps it there until it's clicked again ("System Tray Button").
   It's there while the bottom right corner slides the tray in.
