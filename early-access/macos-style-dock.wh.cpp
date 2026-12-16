@@ -2,7 +2,7 @@
 // @id              macos-style-dock
 // @name            MacOS Style Dock
 // @description     Turns the Windows 11 taskbar into a macOS-style dock with magnifying icons
-// @version         1.4.2
+// @version         1.4.3
 // @author          Zach Vaughn
 // @github          https://github.com/zachvdev
 // @include         explorer.exe
@@ -331,13 +331,14 @@ whenever the frosted glass is used instead.
 - **Windows' search box**, and anything else laid out with your apps (such
   as buttons other taskbar mods add), sits in the dock with the icons, and
   moves aside as they magnify.
-- **The System Tray button**, just before the Recycle Bin, opens the system
-  tray's hidden icons, as the tray's "Show hidden icons" arrow does, without
-  bringing the whole tray in ("System Tray Button"). If there's no arrow
-  (every icon is shown), it opens Quick Settings. It's there unless the tray
-  is always shown.
-- **The Recycle Bin** sits at the far end. Its icon shows when there's
-  something in it.
+- **The System Tray button**, a dark tile with an arrow at the dock's right
+  end, opens the system tray's hidden icons, as the tray's "Show hidden
+  icons" arrow does, without bringing the whole tray in ("System Tray
+  Button"). It's there unless the tray is always shown. With every tray icon
+  set to show, there's no arrow, and it does nothing.
+- **The Recycle Bin** sits at the far end if you turn on "Keep Recycle Bin
+  in Dock" (it's off by default). Its icon shows when there's something in
+  it.
   - Click it to open it.
   - Drop files on it to delete them. Windows asks first if they're too big
     to recycle.
@@ -606,9 +607,9 @@ ALTaleX's OpenGlass) showed how a taskbar can be given real refraction.
 // ==WindhawkModSettings==
 /*
 - dockSize:
-  - size: 70
+  - size: 75
     $name: Size (0-100)
-    $description: Scales the dock and icons. (Default = 70)
+    $description: Scales the dock and icons. (Default = 75)
   - paddingHorizontal: 13
     $name: Horizontal Padding (0-20)
     $description: Space on the left and right of icons. (Default = 13)
@@ -908,12 +909,12 @@ ALTaleX's OpenGlass) showed how a taskbar can be given real refraction.
   - explorerFirst: true
     $name: Keep File Explorer First
     $description: Keeps File Explorer on the far left, as Finder, where it doesn't bounce or squish unless Bounce File Explorer Icon is on. (Default = Enabled)
-  - recycleBin: true
+  - recycleBin: false
     $name: Keep Recycle Bin in Dock
-    $description: Adds the Recycle Bin on the far right. (Default = Enabled)
+    $description: Adds the Recycle Bin on the far right. (Default = Disabled)
   - trayButton: true
     $name: System Tray Button
-    $description: Adds a button before the Recycle Bin that opens the system tray's hidden icons, as its "Show hidden icons" arrow does. Shown while the tray isn't always shown. (Default = Enabled)
+    $description: Adds a button at the dock's right end that opens the system tray's hidden icons, as its "Show hidden icons" arrow does. Shown while the tray isn't always shown. (Default = Enabled)
   - highResIcons: true
     $name: Use High Resolution Icons
     $description: Sharper icons. May conflict with other icon mods. (Default = Enabled)
@@ -3774,6 +3775,7 @@ enum DockTileKind { kTrayTile, kDockTiles };
 
 struct DockTile {
     wuxc::Grid button{nullptr};
+    wuxc::Border face{nullptr};  // the tile, as big as an app's icon
     wuxc::FontIcon glyph{nullptr};
     wuxm::CompositeTransform transform{nullptr};
     wux::UIElement::Tapped_revoker tapped;
@@ -6447,7 +6449,8 @@ Plate* TrashPlate(wuxc::Grid const& trash) {
 void OpenTrayIcons();
 void SetTrayRevealed(bool reveal);
 constexpr PCWSTR kTrayGlyph = L"\uE70E";  // ChevronUp
-constexpr float kTileGlyphScale = 0.55f;  // of the icon size
+constexpr float kTileGlyphScale = 0.45f;   // of the icon size
+constexpr float kTileCornerScale = 0.225f;  // about a squircle's, as a rounded rectangle
 
 PCWSTR TileName(int kind) { return L"System Tray"; }
 
@@ -6459,34 +6462,52 @@ int TileCount(Plate const& p) {
     return n;
 }
 
-// As big as the dock's icons are now, in the dock's text color.
+// A tile as big as the dock's icons are now, like an app's: dark (the dark
+// squircle color), with a white glyph and a faint rim, so it stands out on
+// light and dark docks alike.
 void SizeTile(Plate const& p, DockTile& t) {
     if (!t.button) return;
     double icon = g_size.icon, slot = g_size.trashSlot;
     if (t.button.Width() != slot) t.button.Width(slot);
     if (t.button.Height() != icon) t.button.Height(icon);
+    if (t.face) {
+        if (t.face.Width() != icon) t.face.Width(icon);
+        if (t.face.Height() != icon) t.face.Height(icon);
+        double r = std::round(icon * kTileCornerScale);
+        if (t.face.CornerRadius().TopLeft != r) t.face.CornerRadius({r, r, r, r});
+        auto& d = g_settings.tileDarkColor;
+        Color fill{0xFF, d[0], d[1], d[2]};
+        auto brush = t.face.Background().try_as<wuxm::SolidColorBrush>();
+        if (!brush || brush.Color() != fill) t.face.Background(wuxm::SolidColorBrush(fill));
+    }
     if (!t.glyph) return;
     double size = std::round(icon * kTileGlyphScale);
     if (t.glyph.FontSize() != size) t.glyph.FontSize(size);
-    Color want = PlateIsLight(p) ? Color{0xFF, 0x1C, 0x1C, 0x1E} : Color{0xFF, 0xFF, 0xFF, 0xFF};
-    auto brush = t.glyph.Foreground().try_as<wuxm::SolidColorBrush>();
-    if (!brush || brush.Color() != want) t.glyph.Foreground(wuxm::SolidColorBrush(want));
 }
 
 void AddTile(Plate& p, int kind, wuxc::Panel const& panel, wux::UIElement const& row) {
     wuxc::Grid button;
     PlaceInPanel(panel, button);
     button.Background(wuxm::SolidColorBrush(Color{0, 0, 0, 0}));  // clickable everywhere
+    wuxc::Border face;
+    face.HorizontalAlignment(wux::HorizontalAlignment::Center);
+    face.VerticalAlignment(wux::VerticalAlignment::Center);
+    face.BorderThickness({1, 1, 1, 1});
+    face.BorderBrush(wuxm::SolidColorBrush(Color{0x40, 0xFF, 0xFF, 0xFF}));
     wuxc::FontIcon glyph;
     glyph.FontFamily(wuxm::FontFamily(L"Segoe Fluent Icons, Segoe MDL2 Assets"));
     glyph.Glyph(TileGlyph(kind));
+    glyph.FontWeight(winrt::Windows::UI::Text::FontWeight{700});  // bold
+    glyph.Foreground(wuxm::SolidColorBrush(Color{0xFF, 0xFF, 0xFF, 0xFF}));
     glyph.HorizontalAlignment(wux::HorizontalAlignment::Center);
     glyph.VerticalAlignment(wux::VerticalAlignment::Center);
-    button.Children().Append(glyph);
+    face.Child(glyph);
+    button.Children().Append(face);
     if (!InsertBesideRow(panel, row, button)) return;
 
     auto& t = p.tiles[kind];
     t.button = button;
+    t.face = face;
     t.glyph = glyph;
     SizeTile(p, t);
     t.tapped = button.Tapped(
@@ -7073,13 +7094,15 @@ std::vector<Icon> GetRowExtras(wux::UIElement const& row) {
     return extras;
 }
 
-void NoteRowExtra(wux::FrameworkElement const& el) {
+void NoteRowExtra(wux::FrameworkElement const& el, bool inDock) {
     static std::vector<std::wstring> seen;
     std::wstring type{winrt::get_class_name(el)};
-    if (seen.size() >= 50 || std::ranges::find(seen, type) != seen.end()) return;
-    seen.push_back(type);
-    Wh_Log(L"In the dock, besides the apps: %s \"%s\", %.0f px wide", type.c_str(),
-           el.Name().c_str(), el.ActualWidth());
+    std::wstring key = (inDock ? L"+" : L"-") + type;
+    if (seen.size() >= 50 || std::ranges::find(seen, key) != seen.end()) return;
+    seen.push_back(key);
+    Wh_Log(L"%s: %s \"%s\", %.0f px wide",
+           inDock ? L"In the dock, besides the apps" : L"In the row, but away from the dock",
+           type.c_str(), el.Name().c_str(), el.ActualWidth());
 }
 
 // Back where Windows put them.
@@ -7472,11 +7495,30 @@ void MeasurePlate(Plate& p) {
         maxBottom = std::max(maxBottom, icon.top + icon.height);
         widths += icon.width;
     }
-    // The search box and the like are in the dock too, centered on its icons.
+    // The search box and the like are in the dock too, centered on its icons:
+    // what's among the apps, or right beside them (or beside one that is).
+    // Whatever the row holds further off stays where Windows put it, or the
+    // dock would stretch across the screen to it.
     auto rowExtras = GetRowExtras(row);
-    for (auto& x : rowExtras) {
-        minLeft = std::min(minLeft, x.left);
-        maxRight = std::max(maxRight, x.left + x.width);
+    {
+        std::vector<Icon> beside;
+        float reach = g_size.buttonWidth;
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (auto it = rowExtras.begin(); it != rowExtras.end();) {
+                if (it->left > maxRight + reach || it->left + it->width < minLeft - reach) {
+                    ++it;
+                    continue;
+                }
+                minLeft = std::min(minLeft, it->left);
+                maxRight = std::max(maxRight, it->left + it->width);
+                beside.push_back(*it);
+                it = rowExtras.erase(it);
+                grew = true;
+            }
+        }
+        for (auto& x : rowExtras) NoteRowExtra(x.element, false);
+        rowExtras = std::move(beside);
     }
 
     // Buttons are wider than their icons; the padding is from the icons.
@@ -7499,7 +7541,7 @@ void MeasurePlate(Plate& p) {
         for (auto& old : p.extras) {
             if (old.element.get() == x.element) e.shift = old.shift;
         }
-        NoteRowExtra(x.element);
+        NoteRowExtra(x.element, true);
         SetTranslation(x.element, e.shift, e.y);
         extras.push_back(e);
     }
@@ -11516,17 +11558,43 @@ int g_reapplyCount = 0;
 
 // ---- The tray's hidden icons (see DOCK BUTTONS) ----
 // Its "Show hidden icons" arrow, clicked as a screen reader would: its flyout
-// opens where the tray is laid out, slid out of view or not. Quick Settings
-// (Win+A) when there's no arrow (every icon shown, or a build that's moved it).
+// opens where the tray is laid out, slid out of view or not. The arrow is a
+// SystemTray.NormalButton with the automation id "SystemTrayIcon" (or, on
+// some builds, "ChevronButton"), as "Tray hover expand" finds it; the touch
+// keyboard's and the emoji panel's buttons can share those, so when there are
+// several, it's the one named as Windows names the arrow (Taskbar.dll's string
+// 543, "Show hidden icons"), else the one furthest left, where the arrow sits.
 
-bool IsTrayArrow(wux::FrameworkElement const& el, std::wstring_view type) {
-    auto lower = [](std::wstring t) {
-        std::ranges::transform(t, t.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
-        return t;
-    };
-    if (lower(std::wstring(type)).find(L"chevron") != std::wstring::npos) return true;
-    std::wstring id{wux::Automation::AutomationProperties::GetAutomationId(el)};
-    return lower(id).find(L"chevron") != std::wstring::npos;
+std::wstring LowerCase(std::wstring t) {
+    std::ranges::transform(t, t.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+    return t;
+}
+
+// What Windows calls the arrow, in its language.
+std::wstring TrayArrowName() {
+    static std::wstring name = [] {
+        std::wstring found;
+        WCHAR path[MAX_PATH];
+        if (!GetSystemDirectoryW(path, MAX_PATH)) return found;
+        std::wstring dll = std::wstring(path) + L"\\Taskbar.dll";
+        HMODULE m = LoadLibraryExW(dll.c_str(), nullptr,
+                                   LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        if (!m) return found;
+        PCWSTR text = nullptr;
+        int length = LoadStringW(m, 543, (LPWSTR)&text, 0);
+        if (length > 0 && text) found.assign(text, length);
+        FreeLibrary(m);
+        return found;
+    }();
+    return name;
+}
+
+bool IsTrayArrowName(std::wstring const& name) {
+    if (name.empty()) return false;
+    auto lower = LowerCase(name);
+    auto windows = LowerCase(TrayArrowName());
+    return (!windows.empty() && lower == windows) ||
+           lower.find(L"hidden icons") != std::wstring::npos;
 }
 
 // Clicks `el`, or the button it's in, if it's one. A toggle button toggles.
@@ -11534,7 +11602,7 @@ bool ClickAsButton(wux::FrameworkElement const& el) {
     namespace peers = wux::Automation::Peers;
     namespace provider = wux::Automation::Provider;
     wux::DependencyObject at = el;
-    for (int up = 0; at && up < 5; up++, at = wuxm::VisualTreeHelper::GetParent(at)) {
+    for (int up = 0; at && up < 3; up++, at = wuxm::VisualTreeHelper::GetParent(at)) {
         auto ui = at.try_as<wux::UIElement>();
         auto peer = ui ? peers::FrameworkElementAutomationPeer::CreatePeerForElement(ui) : nullptr;
         if (!peer) continue;
@@ -11554,47 +11622,65 @@ bool ClickAsButton(wux::FrameworkElement const& el) {
     return false;
 }
 
-// Win+A, as if typed.
-void OpenQuickSettings() {
-    INPUT in[4]{};
-    for (auto& i : in) i.type = INPUT_KEYBOARD;
-    in[0].ki.wVk = VK_LWIN;
-    in[1].ki.wVk = 'A';
-    in[2].ki.wVk = 'A';
-    in[2].ki.dwFlags = KEYEVENTF_KEYUP;
-    in[3].ki.wVk = VK_LWIN;
-    in[3].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(ARRAYSIZE(in), in, sizeof(INPUT));
-}
+struct TrayArrowCandidate {
+    wux::FrameworkElement element{nullptr};
+    std::wstring type, id, name;
+    float x = 0;
+};
 
 void OpenTrayIcons() {
-    bool clicked = false;
-    std::wstring found;
+    std::vector<TrayArrowCandidate> found;
+    std::vector<std::wstring> others;  // for the log, if there's no arrow
     for (auto& f : g_frames) {
         auto frame = f.get();
         auto root = frame ? frame.XamlRoot() : nullptr;
-        auto content = root ? root.Content() : nullptr;
-        if (!content || clicked) continue;
-        ForEachDescendant(content, 16, [&](wux::FrameworkElement const& el) {
-            if (clicked) return false;
-            auto type = winrt::get_class_name(el);
+        auto content = root ? root.Content().try_as<wux::FrameworkElement>() : nullptr;
+        if (!content) continue;
+        ForEachDescendant(content, 40, [&](wux::FrameworkElement const& el) {
+            std::wstring type{winrt::get_class_name(el)};
             if (type == L"Taskbar.TaskbarFrame") return false;  // the dock
-            if (!IsTrayArrow(el, type)) return true;
-            if (el.Visibility() != Visibility::Visible) return false;
-            found = type;
-            clicked = ClickAsButton(el);
-            return !clicked;  // or a button inside it
+            if (!type.starts_with(L"SystemTray.")) return true;
+            std::wstring id{wux::Automation::AutomationProperties::GetAutomationId(el)};
+            std::wstring name{wux::Automation::AutomationProperties::GetName(el)};
+            bool arrow = (type == L"SystemTray.NormalButton" && id == L"SystemTrayIcon") ||
+                         id == L"ChevronButton" ||
+                         LowerCase(type).find(L"chevron") != std::wstring::npos ||
+                         IsTrayArrowName(name);
+            if (!arrow) {
+                if (type.ends_with(L"Button") && others.size() < 12) {
+                    others.push_back(type + L" #" + id + L" \"" + name + L"\"");
+                }
+                return true;
+            }
+            if (el.Visibility() == Visibility::Visible && el.ActualWidth() > 0) {
+                float x = el.TransformToVisual(content).TransformPoint({0, 0}).X;
+                found.push_back({el, type, id, name, x});
+            }
+            return false;
         });
+        if (!found.empty()) break;
     }
+    if (found.empty()) {
+        std::wstring list;
+        for (auto& o : others) list += (list.empty() ? L"" : L", ") + o;
+        Wh_Log(L"The tray button found no \"Show hidden icons\" arrow in the tray (every icon "
+               L"may be set to show). Its buttons: %s",
+               list.empty() ? L"none" : list.c_str());
+        return;
+    }
+    // The one named as the arrow is, else the leftmost.
+    auto pick = std::ranges::find_if(found, [](auto& c) { return IsTrayArrowName(c.name); });
+    if (pick == found.end()) {
+        pick = std::ranges::min_element(found, {}, &TrayArrowCandidate::x);
+    }
+    bool clicked = ClickAsButton(pick->element);
     static bool logged = false;
-    if (clicked) {
-        if (!logged) Wh_Log(L"The tray button opened the tray's hidden icons (%s)", found.c_str());
-    } else {
-        Wh_Log(L"The tray button found no hidden icons arrow%s%s, so opened Quick Settings",
-               found.empty() ? L"" : L" to click, only ", found.c_str());
-        OpenQuickSettings();
+    if (!logged || !clicked) {
+        logged = true;
+        Wh_Log(L"The tray button %s the tray's hidden icons arrow: %s #%s \"%s\", of %zu",
+               clicked ? L"clicked" : L"couldn't click", pick->type.c_str(), pick->id.c_str(),
+               pick->name.c_str(), found.size());
     }
-    logged = true;
 }
 
 // ---- Keeping icons still ----
