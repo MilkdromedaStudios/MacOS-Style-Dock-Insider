@@ -31,8 +31,8 @@ To use an icon, see "Custom icons" below.
 
 Not just a frosted blur: the dock's rim actually bends whatever is behind it,
 like the edge of a pane of glass, and keeps bending it as things move
-underneath. It's off by default, as it has two downsides to know about before
-you turn it on:
+underneath. It's on by default (the Lens style), with two downsides to know
+about:
 
 1. **It's slightly delayed.** Windows doesn't let anything bend what's behind
    the taskbar, so the dock takes a picture of the screen behind it whenever
@@ -46,9 +46,9 @@ you turn it on:
    sharing. To capture the dock, press **Win+Ctrl+Shift+G** first: the glass
    freezes and the dock shows up again. Press it again to go back.
 
-**To turn it on,** pick a style in "Edge Style", in the Liquid Glass
-settings. If either downside turns out to be a problem for you, set it back
-to Off, and the dock goes back to the plain frosted glass, which has neither.
+**To change it,** pick another style in "Edge Style", in the Liquid Glass
+settings. If either downside turns out to be a problem for you, set it to
+Off, and the dock goes back to the plain frosted glass, which has neither.
 If anything goes wrong, **Win+Ctrl+Shift+K** turns it off at once. See "More
 on Liquid Glass" below for the styles and details.
 
@@ -170,14 +170,14 @@ Turning the mod off puts the taskbar back to normal.
   Brightness Limit" (80% by default), pixel by pixel, as the tray does (see
   below): a white window behind the dock turns gray there, and anything
   darker passes through untouched.
-- **Liquid Glass edges** (off by default). The dock's rim bends what's
-  behind it, as in the MacOS-Style-LiquidGlass mod. See "Liquid Glass" near
-  the top for its downsides and how to turn it on.
+- **Liquid Glass edges** (on by default, as Lens). The dock's rim bends
+  what's behind it, as in the MacOS-Style-LiquidGlass mod. See "Liquid Glass"
+  near the top for its downsides and how to turn it off.
 
 ## More on Liquid Glass
 
-Liquid Glass is off by default. To turn it on, pick one of three styles in
-"Edge Style" (see "Liquid Glass" near the top for its downsides first). The
+Liquid Glass is on by default, as Lens. Pick one of three styles in "Edge
+Style", or Off (see "Liquid Glass" near the top for its downsides). The
 middle of the dock stays clear, and its rim bends what's just inside it out to
 the edge:
 
@@ -254,7 +254,11 @@ mod's log says why, whenever the frosted glass is used instead.
   Windows Start Button" to take it out of the dock.
 - **Windows' search box**, and anything else laid out with your apps (such
   as buttons other taskbar mods add), sits in the dock with the icons, and
-  moves aside as they magnify.
+  moves aside as they magnify. So does what other mods lay over the taskbar
+  right beside the icons, like a media player mod's player: the room such a
+  mod makes beside an icon is kept for it. Put it next to an icon (for
+  example "Right of Start button"); a player in the tray shows only while
+  the tray does, and one at the taskbar's far edge isn't shown.
 - **The System Tray button**, a dark tile with an arrow at the dock's right
   end, opens the system tray's hidden icons, as the tray's "Show hidden
   icons" arrow does, without bringing the whole tray in ("System Tray
@@ -399,7 +403,7 @@ apply right away.
 - **Dock Color:** the background's color, opacity and blur, an optional
   brightness limit behind it, and the border's style, opacity, width and
   color.
-- **Liquid Glass** (off by default): whether the dock's rim bends what's
+- **Liquid Glass** (on by default): whether the dock's rim bends what's
   behind it and in which style, how deep and strong the bend is, and its own
   blur. Its color is the dock's own.
 - **Tray Color:** the tray's background (matching the dock, or its own), its

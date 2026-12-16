@@ -2,7 +2,7 @@
 // @id              macos-style-dock
 // @name            MacOS Style Dock
 // @description     Turns the Windows 11 taskbar into a macOS-style dock with magnifying icons
-// @version         1.4.3
+// @version         1.4.4
 // @author          Zach Vaughn
 // @github          https://github.com/zachvdev
 // @include         explorer.exe
@@ -56,8 +56,8 @@ To use an icon, see "Custom icons" below.
 
 Not just a frosted blur: the dock's rim actually bends whatever is behind it,
 like the edge of a pane of glass, and keeps bending it as things move
-underneath. It's off by default, as it has two downsides to know about before
-you turn it on:
+underneath. It's on by default (the Lens style), with two downsides to know
+about:
 
 1. **It's slightly delayed.** Windows doesn't let anything bend what's behind
    the taskbar, so the dock takes a picture of the screen behind it whenever
@@ -71,9 +71,9 @@ you turn it on:
    sharing. To capture the dock, press **Win+Ctrl+Shift+G** first: the glass
    freezes and the dock shows up again. Press it again to go back.
 
-**To turn it on,** pick a style in "Edge Style", in the Liquid Glass
-settings. If either downside turns out to be a problem for you, set it back
-to Off, and the dock goes back to the plain frosted glass, which has neither.
+**To change it,** pick another style in "Edge Style", in the Liquid Glass
+settings. If either downside turns out to be a problem for you, set it to
+Off, and the dock goes back to the plain frosted glass, which has neither.
 If anything goes wrong, **Win+Ctrl+Shift+K** turns it off at once. See "More
 on Liquid Glass" below for the styles and details.
 
@@ -200,14 +200,14 @@ Turning the mod off puts the taskbar back to normal.
   Brightness Limit" (80% by default), pixel by pixel, as the tray does (see
   below): a white window behind the dock turns gray there, and anything
   darker passes through untouched.
-- **Liquid Glass edges** (off by default). The dock's rim bends what's
-  behind it, as in the MacOS-Style-LiquidGlass mod. See "Liquid Glass" near
-  the top for its downsides and how to turn it on.
+- **Liquid Glass edges** (on by default, as Lens). The dock's rim bends
+  what's behind it, as in the MacOS-Style-LiquidGlass mod. See "Liquid Glass"
+  near the top for its downsides and how to turn it off.
 
 ## More on Liquid Glass
 
-Liquid Glass is off by default. To turn it on, pick one of three styles in
-"Edge Style" (see "Liquid Glass" near the top for its downsides first). The
+Liquid Glass is on by default, as Lens. Pick one of three styles in "Edge
+Style", or Off (see "Liquid Glass" near the top for its downsides). The
 middle of the dock stays clear, and its rim bends what's just inside it out to
 the edge:
 
@@ -330,7 +330,11 @@ whenever the frosted glass is used instead.
   own logo instead. Or give it your own icon (below).
 - **Windows' search box**, and anything else laid out with your apps (such
   as buttons other taskbar mods add), sits in the dock with the icons, and
-  moves aside as they magnify.
+  moves aside as they magnify. So does what other mods lay over the taskbar
+  right beside the icons, like a media player mod's player: the room such a
+  mod makes beside an icon is kept for it. Put it next to an icon (for
+  example "Right of Start button"); a player in the tray shows only while
+  the tray does, and one at the taskbar's far edge isn't shown.
 - **The System Tray button**, a dark tile with an arrow at the dock's right
   end, opens the system tray's hidden icons, as the tray's "Show hidden
   icons" arrow does, without bringing the whole tray in ("System Tray
@@ -548,7 +552,7 @@ apply right away.
 - **Dock Color:** the background's color, opacity and blur, an optional
   brightness limit behind it, the border's style, opacity, width and color,
   and, for the Mac border (the tray's too), a glow or shadow along each side.
-- **Liquid Glass** (off by default): whether the dock's rim bends what's
+- **Liquid Glass** (on by default): whether the dock's rim bends what's
   behind it and in which style, how deep and strong the bend is, and its own
   blur. Its color is the dock's own.
 - **Squircle Icons:** whether app icons become tiles, the tiles' colors, the
@@ -716,9 +720,9 @@ ALTaleX's OpenGlass) showed how a taskbar can be given real refraction.
     $description: How far in it reaches, as a percentage of the dock's height. (Default = 12)
   $name: Dock Color
 - liquidGlass:
-  - edgeStyle: "off"
+  - edgeStyle: lens
     $name: Edge Style
-    $description: "Pick a style to turn on Liquid Glass, which makes the dock's rim bend what's behind it like real glass. Two downsides: 1) It's slightly delayed, trailing what's behind the dock by a frame or two, as it bends a picture of the screen. 2) It doesn't work with screen captures: while it's on, the taskbar disappears from screenshots, recordings and screen sharing (Win+Ctrl+Shift+G freezes the glass so the dock shows up; Win+Ctrl+Shift+K turns it off in an emergency). If either is a problem for you, leave this Off for the plain frosted glass. Lens mirrors the rim, squeezed toward the edge, and stretches what's just inside toward the fold; Reflection is a true mirror; Stretch stretches the rim outward. (Default = Off)"
+    $description: "Pick a style to turn on Liquid Glass, which makes the dock's rim bend what's behind it like real glass. Two downsides: 1) It's slightly delayed, trailing what's behind the dock by a frame or two, as it bends a picture of the screen. 2) It doesn't work with screen captures: while it's on, the taskbar disappears from screenshots, recordings and screen sharing (Win+Ctrl+Shift+G freezes the glass so the dock shows up; Win+Ctrl+Shift+K turns it off in an emergency). If either is a problem for you, set this to Off for the plain frosted glass. Lens mirrors the rim, squeezed toward the edge, and stretches what's just inside toward the fold; Reflection is a true mirror; Stretch stretches the rim outward. (Default = Lens)"
     $options:
     - "off": "Off"
     - lens: Lens
@@ -1473,7 +1477,7 @@ void LoadSettings() {
     s.trayBrightnessLimit =
         Wh_GetIntSetting(L"trayColor.capBrightness") ? percent(L"trayColor.brightnessLimit") : 100;
     s.glassStyle = (GlassStyle)ChoiceSetting(L"liquidGlass.edgeStyle",
-                                             {L"lens", L"reflection", L"stretch", L"off"}, 3);
+                                             {L"lens", L"reflection", L"stretch", L"off"}, 0);
     s.glassDepth = (float)std::clamp(Wh_GetIntSetting(L"liquidGlass.edgeDepth"), 2, 100);
     s.glassStrength = std::clamp(Wh_GetIntSetting(L"liquidGlass.edgeStrength"), 0, 150) / 100.0f;
     s.glassBlur = std::clamp(Wh_GetIntSetting(L"liquidGlass.blur"), 0, 100);
@@ -2644,6 +2648,9 @@ struct Button {
     wux::FrameworkElement::SizeChanged_revoker sizeChanged;
     double originalIconColumn = 0, appliedIconColumn = 0;
     float extraLeft = 0, extraRight = 0;  // room for the apps divider
+    float roomLeft = 0, roomRight = 0;    // asked for by another mod (see ApplySpacing)
+    wux::Thickness applied{};             // the margin last given it
+    bool hasApplied = false;
     void* impl = nullptr;                 // the taskbar's object for it, to move it
     float layoutCenter = NAN;             // in its panel, as last measured
     float rowCenter = NAN;                // in its row, then
@@ -2667,10 +2674,41 @@ Button* FindButton(wux::FrameworkElement const& el) {
 
 // Side margins: none, as buttons hold the gaps, unless they're too small to; plus
 // the apps divider's room.
+//
+// Other mods make room beside a button for what they add to the taskbar (a
+// media player, say) by widening its margin: a margin wider than the dock's,
+// set by anyone else, is kept on that side for as long as it's asked for, so
+// what they add has its room in the dock (see ROW EXTRAS) rather than being
+// pushed back out each time.
 void ApplySpacing(wux::FrameworkElement const& el) {
     Button* b = FindButton(el);
-    wux::Thickness want{g_size.buttonMargin + (b ? b->extraLeft : 0), 0,
-                        g_size.buttonMargin + (b ? b->extraRight : 0), 0};
+    float left = g_size.buttonMargin + (b ? b->extraLeft : 0);
+    float right = g_size.buttonMargin + (b ? b->extraRight : 0);
+    if (b) {
+        auto now = el.Margin();
+        if (!b->hasApplied || now != b->applied) {  // set by someone else
+            constexpr float kRoomSlack = 4;
+            float roomLeft = now.Left > left + kRoomSlack ? (float)now.Left : 0;
+            float roomRight = now.Right > right + kRoomSlack ? (float)now.Right : 0;
+            if (roomLeft != b->roomLeft || roomRight != b->roomRight) {
+                static int logged = 0;
+                if ((roomLeft || roomRight) && logged++ < 5) {
+                    Wh_Log(L"Another mod makes room beside a dock icon: %.0f px left, %.0f right",
+                           roomLeft, roomRight);
+                }
+                b->roomLeft = roomLeft;
+                b->roomRight = roomRight;
+                MarkPlatesDirty();
+            }
+        }
+        left = std::max(left, b->roomLeft);
+        right = std::max(right, b->roomRight);
+    }
+    wux::Thickness want{left, 0, right, 0};
+    if (b) {
+        b->applied = want;
+        b->hasApplied = true;
+    }
     if (el.Margin() != want) el.Margin(want);
 }
 
@@ -3923,7 +3961,15 @@ bool PlateIsLight(Plate const& p) {
 }
 
 // Lays `el` out from the panel's top-left corner, positioned by its margin.
+constexpr PCWSTR kOwnElementTag = L"MacOSStyleDock";  // what's the mod's in the panel
+
+bool IsOwnElement(wux::FrameworkElement const& el) {
+    auto tag = el.Tag().try_as<winrt::hstring>();
+    return tag && *tag == kOwnElementTag;
+}
+
 void PlaceInPanel(wuxc::Panel const& panel, wux::FrameworkElement const& el) {
+    el.Tag(winrt::box_value(winrt::hstring(kOwnElementTag)));
     el.HorizontalAlignment(wux::HorizontalAlignment::Left);
     el.VerticalAlignment(wux::VerticalAlignment::Top);
     el.Visibility(Visibility::Collapsed);
@@ -7071,25 +7117,51 @@ void SetExtraShift(Plate& p, wux::FrameworkElement const& el, float shift) {
     }
 }
 
-// The row's other children, measured as icons are. Not the ones parked out of
-// view, nor any too big to be a button: they're left as they are.
+bool Shown(wux::FrameworkElement const& el) {
+    return el.Visibility() == Visibility::Visible && el.Opacity() > 0 && el.ActualWidth() > 0 &&
+           el.ActualHeight() > 0 && el.ActualWidth() <= kMaxRowExtraWidth;
+}
+
+// Whether `el` is (or holds) part of Windows' taskbar or tray.
+bool IsWindowsPart(wux::FrameworkElement const& el) {
+    auto isWindows = [](std::wstring_view type) {
+        return type.starts_with(L"Taskbar.") || type.starts_with(L"SystemTray.") ||
+               type.find(L"ItemsRepeater") != std::wstring_view::npos;
+    };
+    if (isWindows(winrt::get_class_name(el))) return true;
+    bool found = false;
+    ForEachDescendant(el, 4, [&](wux::FrameworkElement const& child) {
+        if (found || isWindows(winrt::get_class_name(child))) found = true;
+        return !found;
+    });
+    return found;
+}
+
+// The row's other children, measured as icons are, and what other mods lay
+// over the row beside it in its panel (a media player, say), in the row's
+// coordinates. Not the ones parked out of view, nor any too big to be a
+// button: they're left as they are.
 std::vector<Icon> GetRowExtras(wux::UIElement const& row) {
     std::vector<Icon> extras;
     int count = wuxm::VisualTreeHelper::GetChildrenCount(row);
     for (int i = 0; i < count; i++) {
         auto el = wuxm::VisualTreeHelper::GetChild(row, i).try_as<wux::FrameworkElement>();
-        if (!el || FindButton(el) || el.Visibility() != Visibility::Visible ||
-            el.Opacity() <= 0 || el.ActualWidth() <= 0 || el.ActualHeight() <= 0) {
-            continue;
-        }
+        if (!el || FindButton(el) || !Shown(el)) continue;
         float w = (float)el.ActualWidth(), h = (float)el.ActualHeight();
-        if (w > kMaxRowExtraWidth) continue;
         auto slot = wuxc::Primitives::LayoutInformation::GetLayoutSlot(el);
         auto margin = el.Margin();
         float x = slot.X + (float)margin.Left;
         float y = slot.Y + (float)margin.Top;
         if (y < -h || y > h) continue;
         extras.push_back({el, x, y, w, h, slot.X});
+    }
+    auto panel = wuxm::VisualTreeHelper::GetParent(row).try_as<wuxc::Panel>();
+    if (!panel) return extras;
+    for (auto child : panel.Children()) {
+        auto el = child.try_as<wux::FrameworkElement>();
+        if (!el || el == row || IsOwnElement(el) || !Shown(el) || IsWindowsPart(el)) continue;
+        auto at = el.TransformToVisual(row).TransformPoint({0, 0});
+        extras.push_back({el, at.X, at.Y, (float)el.ActualWidth(), (float)el.ActualHeight(), at.X});
     }
     return extras;
 }
