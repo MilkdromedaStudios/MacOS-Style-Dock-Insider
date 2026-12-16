@@ -229,10 +229,11 @@ mod's log says why, whenever the frosted glass is used instead.
   tile, so the whole dock matches:
   - Icons that are already square are trimmed to the squircle shape.
   - Anything else, like a round logo, is placed on a tile. "Squircle Color"
-    picks the tile: Auto gives whichever of light or dark sets the logo off
-    better; Prefer Light makes it light unless the logo is very light, and
-    Prefer Dark makes it dark unless the logo is very dark; Always Light and
-    Always Dark ignore the logo; Custom uses a color of your choice.
+    picks the tile (Always Dark by default): Auto gives whichever of light or
+    dark sets the logo off better; Prefer Light makes it light unless the logo
+    is very light, and Prefer Dark makes it dark unless the logo is very dark;
+    Always Light and Always Dark ignore the logo; Custom uses a color of your
+    choice.
   - Each tile gets a soft shadow.
 
   Tiles appear a few seconds after the mod starts, once the taskbar has
@@ -251,12 +252,14 @@ mod's log says why, whenever the frosted glass is used instead.
 - **Start** is at the front of the dock, with Windows' icon or your own; the
   Windows key and the bottom left hot corner open it too. Turn on "Hide
   Windows Start Button" to take it out of the dock.
-- **Search** is an icon before the Recycle Bin that opens Windows Search, as
-  Win+S does ("Search as a Dock Icon"). Windows' own search box, which newer
-  taskbars lay out apart from the dock, is hidden while it's on.
-- **The System Tray button**, just before the Recycle Bin, slides the system
-  tray in and keeps it there until it's clicked again ("System Tray Button").
-  It's there while the bottom right corner slides the tray in.
+- **Windows' search box**, and anything else laid out with your apps (such
+  as buttons other taskbar mods add), sits in the dock with the icons, and
+  moves aside as they magnify.
+- **The System Tray button**, just before the Recycle Bin, opens the system
+  tray's hidden icons, as the tray's "Show hidden icons" arrow does, without
+  bringing the whole tray in ("System Tray Button"). If there's no arrow
+  (every icon is shown), it opens Quick Settings. It's there unless the tray
+  is always shown.
 - **The Recycle Bin** sits at the far end. Its icon shows when there's
   something in it.
   - Click it to open it.
@@ -340,6 +343,8 @@ button is held or a full screen app is running.
   off. The Windows key always opens Start.
 - **Bottom right** slides the system tray in. It stays while the pointer is
   over it or a menu it opened, and slides away about half a second after.
+  While it's in, it goes over the end of the dock, which doesn't shrink to
+  leave room for it, however wide it is.
   Turned off, the tray is either always shown or always hidden.
 
 ## The system tray

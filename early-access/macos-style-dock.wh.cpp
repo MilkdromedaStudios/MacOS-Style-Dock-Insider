@@ -2,7 +2,7 @@
 // @id              macos-style-dock
 // @name            MacOS Style Dock
 // @description     Turns the Windows 11 taskbar into a macOS-style dock with magnifying icons
-// @version         1.4.1
+// @version         1.4.2
 // @author          Zach Vaughn
 // @github          https://github.com/zachvdev
 // @include         explorer.exe
@@ -270,11 +270,11 @@ whenever the frosted glass is used instead.
   tile, so the whole dock matches:
   - Icons that are already square are trimmed to the squircle shape.
   - Anything else, like a round logo, is placed on a tile. "Squircle Color"
-    picks the tile: Auto gives whichever of light or dark sets the logo off
-    better; Prefer Light makes it light unless the logo is very light, and
-    Prefer Dark makes it dark unless the logo is very dark; Always Light and
-    Always Dark ignore the logo; Custom uses a color of your choice. The light
-    and dark tiles' colors can be changed too.
+    picks the tile (Always Dark by default): Auto gives whichever of light or
+    dark sets the logo off better; Prefer Light makes it light unless the logo
+    is very light, and Prefer Dark makes it dark unless the logo is very dark;
+    Always Light and Always Dark ignore the logo; Custom uses a color of your
+    choice. The light and dark tiles' colors can be changed too.
   - Each tile gets a thin highlight along its top and left edges, soft
     shading along its bottom and right, as if lit from the top left, and a
     drop shadow.
@@ -328,12 +328,14 @@ whenever the frosted glass is used instead.
   light at the top left to deep at the bottom right, like Windows' logo
   without the gaps; turn on "Start Menu Icon Ignores Squircle" for Windows'
   own logo instead. Or give it your own icon (below).
-- **Search** is an icon before the Recycle Bin that opens Windows Search, as
-  Win+S does ("Search as a Dock Icon"). Windows' own search box, which newer
-  taskbars lay out apart from the dock, is hidden while it's on.
-- **The System Tray button**, just before the Recycle Bin, slides the system
-  tray in and keeps it there until it's clicked again ("System Tray Button").
-  It's there while the bottom right corner slides the tray in.
+- **Windows' search box**, and anything else laid out with your apps (such
+  as buttons other taskbar mods add), sits in the dock with the icons, and
+  moves aside as they magnify.
+- **The System Tray button**, just before the Recycle Bin, opens the system
+  tray's hidden icons, as the tray's "Show hidden icons" arrow does, without
+  bringing the whole tray in ("System Tray Button"). If there's no arrow
+  (every icon is shown), it opens Quick Settings. It's there unless the tray
+  is always shown.
 - **The Recycle Bin** sits at the far end. Its icon shows when there's
   something in it.
   - Click it to open it.
@@ -464,6 +466,8 @@ button is held or a full screen app is running.
   off. The Windows key always opens Start.
 - **Bottom right** slides the system tray in. It stays while the pointer is
   over it or a menu it opened, and slides away about half a second after.
+  While it's in, it goes over the end of the dock, which doesn't shrink to
+  leave room for it, however wide it is.
   Turned off, the tray is either always shown or always hidden.
 
 ## Start and the tray's menus
@@ -733,9 +737,9 @@ ALTaleX's OpenGlass) showed how a taskbar can be given real refraction.
   - enabled: true
     $name: Squircle Icons
     $description: Turns app icons into macOS-style tiles. (Default = Enabled)
-  - color: auto
+  - color: alwaysDark
     $name: Squircle Color
-    $description: (Default = Auto)
+    $description: (Default = Always Dark)
     $options:
     - alwaysLight: Always Light
     - preferLight: Prefer Light
@@ -901,9 +905,6 @@ ALTaleX's OpenGlass) showed how a taskbar can be given real refraction.
   - hideStart: false
     $name: Hide Windows Start Button
     $description: Removes Start from the dock. (Default = Disabled)
-  - searchIcon: true
-    $name: Search as a Dock Icon
-    $description: Hides Windows' search box, which newer taskbars lay out apart from the dock, and adds a Search icon before the Recycle Bin that opens Windows Search. (Default = Enabled)
   - explorerFirst: true
     $name: Keep File Explorer First
     $description: Keeps File Explorer on the far left, as Finder, where it doesn't bounce or squish unless Bounce File Explorer Icon is on. (Default = Enabled)
@@ -912,7 +913,7 @@ ALTaleX's OpenGlass) showed how a taskbar can be given real refraction.
     $description: Adds the Recycle Bin on the far right. (Default = Enabled)
   - trayButton: true
     $name: System Tray Button
-    $description: Adds a button before the Recycle Bin that slides the system tray in, and keeps it there until it's clicked again. Shown while the bottom right corner slides the tray in. (Default = Enabled)
+    $description: Adds a button before the Recycle Bin that opens the system tray's hidden icons, as its "Show hidden icons" arrow does. Shown while the tray isn't always shown. (Default = Enabled)
   - highResIcons: true
     $name: Use High Resolution Icons
     $description: Sharper icons. May conflict with other icon mods. (Default = Enabled)
@@ -1157,6 +1158,8 @@ ALTaleX's OpenGlass) showed how a taskbar can be given real refraction.
 #include <winrt/Windows.UI.Input.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Automation.h>
+#include <winrt/Windows.UI.Xaml.Automation.Peers.h>
+#include <winrt/Windows.UI.Xaml.Automation.Provider.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
 #include <winrt/Windows.UI.Xaml.Data.h>
@@ -1273,7 +1276,6 @@ struct Settings {
     float trayShadowBlur;     // pixels
     float trayShadowX, trayShadowY;
     bool hideStart;
-    bool searchIcon;
     bool explorerFirst;
     bool recycleBin;
     bool trayButton;
@@ -1483,7 +1485,6 @@ void LoadSettings() {
     s.trayShadowY = (float)std::clamp(Wh_GetIntSetting(L"trayColor.shadowOffsetY"), -10, 10);
 
     s.hideStart = Wh_GetIntSetting(L"dockItems.hideStart");
-    s.searchIcon = Wh_GetIntSetting(L"dockItems.searchIcon");
     s.explorerFirst = Wh_GetIntSetting(L"dockItems.explorerFirst");
     s.recycleBin = Wh_GetIntSetting(L"dockItems.recycleBin");
     s.trayButton = Wh_GetIntSetting(L"dockItems.trayButton");
@@ -1511,7 +1512,7 @@ void LoadSettings() {
     s.squircleIcons = Wh_GetIntSetting(L"squircleIcons.enabled");
     s.tileColor = (TileColor)ChoiceSetting(
         L"squircleIcons.color",
-        {L"alwaysLight", L"preferLight", L"auto", L"preferDark", L"alwaysDark", L"custom"}, 2);
+        {L"alwaysLight", L"preferLight", L"auto", L"preferDark", L"alwaysDark", L"custom"}, 4);
     if (s.tileColor == TileColor::Custom &&
         !HexSetting(L"squircleIcons.customColor", s.tileCustomColor)) {
         s.tileColor = TileColor::Auto;
@@ -3769,7 +3770,7 @@ struct GlassPlate {
 
 // A button of the mod's own in the dock: a glyph, magnified and slid like the
 // Recycle Bin (see DOCK BUTTONS).
-enum DockTileKind { kSearchTile, kTrayTile, kDockTiles };
+enum DockTileKind { kTrayTile, kDockTiles };
 
 struct DockTile {
     wuxc::Grid button{nullptr};
@@ -3781,8 +3782,18 @@ struct DockTile {
     Slide slide;
 };
 
+// Something else laid out in the row with the apps: Windows' search box, or a
+// button another mod adds (see ROW EXTRAS).
+struct RowExtra {
+    winrt::weak_ref<wux::FrameworkElement> element;
+    float center = 0, width = 0;  // in the row
+    float y = 0;                  // how far it's moved down, onto the dock
+    float shift = 0;              // magnification's, as last applied
+};
+
 struct Plate {
     winrt::weak_ref<wux::UIElement> row;           // the icons' parent
+    std::vector<RowExtra> extras;                  // as last measured
     winrt::weak_ref<wuxc::Panel> panel;            // the row's parent, which holds the plate
     winrt::weak_ref<wux::FrameworkElement> frame;  // the taskbar
     Surface surface;
@@ -3828,7 +3839,7 @@ struct Plate {
     float rowRoom = 0;
     int trashState = -2;    // icon shown: -1 unknown, 0 empty, 1 full
 
-    // The Search and System Tray buttons (see DOCK BUTTONS), before the bin.
+    // The System Tray button (see DOCK BUTTONS), before the bin.
     std::array<DockTile, kDockTiles> tiles;
 
     // Between icons: after Start, Task View and File Explorer, and the custom ones.
@@ -6426,28 +6437,21 @@ Plate* TrashPlate(wuxc::Grid const& trash) {
 // =============================================================================
 // DOCK BUTTONS
 // =============================================================================
-// Before the Recycle Bin, the mod's own buttons, each a glyph:
-// - Search ("Search as a Dock Icon") opens Windows Search, as Win+S does.
-//   Windows' search box, which newer taskbars lay out apart from the dock, is
-//   hidden (see HideSearchBox).
-// - System Tray ("System Tray Button") slides the tray in, as the bottom right
-//   corner does, and keeps it there until it's clicked again. Only while that
-//   corner slides the tray in.
+// Before the Recycle Bin, the mod's own buttons, each a glyph. There's one:
+// System Tray ("System Tray Button") opens the tray's hidden icons, as its
+// "Show hidden icons" arrow does (see OpenTrayIcons), without bringing the
+// tray itself in. Only while the tray isn't always shown, arrow and all.
+// Windows' search box, and whatever else is laid out in the row with the
+// apps, stays (see ROW EXTRAS).
 
-void ToggleTrayPinned();
+void OpenTrayIcons();
 void SetTrayRevealed(bool reveal);
-constexpr PCWSTR kSearchGlyph = L"\uE721";    // Search
-constexpr PCWSTR kTrayGlyphShow = L"\uE70E";  // ChevronUp
-constexpr PCWSTR kTrayGlyphHide = L"\uE70D";  // ChevronDown
-constexpr float kTileGlyphScale = 0.55f;      // of the icon size
-bool g_trayPinned = false;
+constexpr PCWSTR kTrayGlyph = L"\uE70E";  // ChevronUp
+constexpr float kTileGlyphScale = 0.55f;  // of the icon size
 
-PCWSTR TileName(int kind) { return kind == kSearchTile ? L"Search" : L"System Tray"; }
+PCWSTR TileName(int kind) { return L"System Tray"; }
 
-PCWSTR TileGlyph(int kind) {
-    if (kind == kSearchTile) return kSearchGlyph;
-    return g_trayPinned ? kTrayGlyphHide : kTrayGlyphShow;
-}
+PCWSTR TileGlyph(int kind) { return kTrayGlyph; }
 
 int TileCount(Plate const& p) {
     int n = 0;
@@ -6469,27 +6473,6 @@ void SizeTile(Plate const& p, DockTile& t) {
     if (!brush || brush.Color() != want) t.glyph.Foreground(wuxm::SolidColorBrush(want));
 }
 
-void UpdateTileGlyphs() {
-    for (auto& p : *g_plates) {
-        for (int k = 0; k < kDockTiles; k++) {
-            if (auto& g = p.tiles[k].glyph) g.Glyph(TileGlyph(k));
-        }
-    }
-}
-
-// Win+S, as if typed.
-void OpenWindowsSearch() {
-    INPUT in[4]{};
-    for (auto& i : in) i.type = INPUT_KEYBOARD;
-    in[0].ki.wVk = VK_LWIN;
-    in[1].ki.wVk = 'S';
-    in[2].ki.wVk = 'S';
-    in[2].ki.dwFlags = KEYEVENTF_KEYUP;
-    in[3].ki.wVk = VK_LWIN;
-    in[3].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(ARRAYSIZE(in), in, sizeof(INPUT));
-}
-
 void AddTile(Plate& p, int kind, wuxc::Panel const& panel, wux::UIElement const& row) {
     wuxc::Grid button;
     PlaceInPanel(panel, button);
@@ -6508,19 +6491,15 @@ void AddTile(Plate& p, int kind, wuxc::Panel const& panel, wux::UIElement const&
     SizeTile(p, t);
     t.tapped = button.Tapped(
         winrt::auto_revoke,
-        [kind](wf::IInspectable const&, wuxi::TappedRoutedEventArgs const& e) {
+        [](wf::IInspectable const&, wuxi::TappedRoutedEventArgs const& e) {
             e.Handled(true);
             HidePressShade();
-            if (kind == kSearchTile) OpenWindowsSearch();
-            else Try(ToggleTrayPinned, L"Tray button");
+            Try(OpenTrayIcons, L"Tray button");
         });
 }
 
 void AddTiles(Plate& p, wuxc::Panel const& panel, wux::UIElement const& row) {
-    if (g_settings.searchIcon) {
-        Try([&] { AddTile(p, kSearchTile, panel, row); }, L"Search button");
-    }
-    if (g_settings.trayButton && g_settings.tray == Show::HotCorner) {
+    if (g_settings.trayButton && g_settings.tray != Show::Visible) {
         Try([&] { AddTile(p, kTrayTile, panel, row); }, L"Tray button");
     }
 }
@@ -6542,35 +6521,6 @@ void SetTileScale(DockTile& t, float s, float tx) {
     x.ScaleX(s);
     x.ScaleY(s);
     x.TranslateX(tx + slide);
-}
-
-// Windows' search box, or its search icon, while the dock has its own.
-bool IsWindowsSearch(wux::FrameworkElement const& el, std::wstring_view type) {
-    if (type.find(L"SearchBox") != std::wstring_view::npos) return true;
-    if (type != L"Taskbar.ExperienceToggleButton") return false;
-    std::wstring id{wux::Automation::AutomationProperties::GetAutomationId(el)};
-    std::ranges::transform(id, id.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
-    return id.find(L"search") != std::wstring::npos;
-}
-
-void HideSearchBox(wux::FrameworkElement const& el) {
-    auto dp = wux::UIElement::VisibilityProperty();
-    if (!g_settings.searchIcon) {
-        if (FindOverride(el, dp)) {
-            Release(el, dp);
-            MarkPlatesDirty();
-        }
-        return;
-    }
-    if (FindOverride(el, dp)) return;
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
-        Wh_Log(L"Windows' search is hidden; the dock's Search icon opens it");
-    }
-    Track(el, dp, ApplyCollapsed);
-    ApplyCollapsed(el);
-    MarkPlatesDirty();
 }
 
 // =============================================================================
@@ -7031,7 +6981,8 @@ struct RowItem {
     float scale = 1.0f;
     float shift = 0;
     bool trash = false;
-    int tile = -1;  // one of the mod's buttons (see DOCK BUTTONS)
+    int tile = -1;       // one of the mod's buttons (see DOCK BUTTONS)
+    bool extra = false;  // not an app's: kept its size, moved aside (see ROW EXTRAS)
 };
 
 std::vector<RowItem> g_row;
@@ -7078,6 +7029,69 @@ void SetDividerShift(Divider& d, float tx) {
     SetTranslation(d.element, tx);
 }
 
+// =============================================================================
+// ROW EXTRAS
+// =============================================================================
+// Windows lays out more than apps in the row: its search box on newer builds,
+// and whatever other taskbar mods add there. Each is moved down onto the dock,
+// as the icons are, inside the dock's background, and moved aside as the icons
+// beside it magnify; it's never magnified itself, nor labeled.
+
+constexpr float kMaxRowExtraWidth = 600;  // a search box's at most, at 100%
+
+// Moves `el` (one of `p`'s extras) aside by magnification's `shift`, and down.
+void SetExtraShift(Plate& p, wux::FrameworkElement const& el, float shift) {
+    if (!el) return;
+    for (auto& e : p.extras) {
+        if (e.element.get() != el) continue;
+        e.shift = shift;
+        SetTranslation(el, shift, e.y);
+        return;
+    }
+}
+
+// The row's other children, measured as icons are. Not the ones parked out of
+// view, nor any too big to be a button: they're left as they are.
+std::vector<Icon> GetRowExtras(wux::UIElement const& row) {
+    std::vector<Icon> extras;
+    int count = wuxm::VisualTreeHelper::GetChildrenCount(row);
+    for (int i = 0; i < count; i++) {
+        auto el = wuxm::VisualTreeHelper::GetChild(row, i).try_as<wux::FrameworkElement>();
+        if (!el || FindButton(el) || el.Visibility() != Visibility::Visible ||
+            el.Opacity() <= 0 || el.ActualWidth() <= 0 || el.ActualHeight() <= 0) {
+            continue;
+        }
+        float w = (float)el.ActualWidth(), h = (float)el.ActualHeight();
+        if (w > kMaxRowExtraWidth) continue;
+        auto slot = wuxc::Primitives::LayoutInformation::GetLayoutSlot(el);
+        auto margin = el.Margin();
+        float x = slot.X + (float)margin.Left;
+        float y = slot.Y + (float)margin.Top;
+        if (y < -h || y > h) continue;
+        extras.push_back({el, x, y, w, h, slot.X});
+    }
+    return extras;
+}
+
+void NoteRowExtra(wux::FrameworkElement const& el) {
+    static std::vector<std::wstring> seen;
+    std::wstring type{winrt::get_class_name(el)};
+    if (seen.size() >= 50 || std::ranges::find(seen, type) != seen.end()) return;
+    seen.push_back(type);
+    Wh_Log(L"In the dock, besides the apps: %s \"%s\", %.0f px wide", type.c_str(),
+           el.Name().c_str(), el.ActualWidth());
+}
+
+// Back where Windows put them.
+void ResetRowExtras(Plate& p) {
+    for (auto& e : p.extras) {
+        if (auto el = e.element.get(); el && !FindButton(el)) {
+            Try([&] { SetTranslation(el, 0, 0); });
+        }
+    }
+    p.extras.clear();
+}
+
 // (Re)builds the row in `parent`, keeping sizes in progress. Icons that left
 // it go back to normal size.
 void BuildRow(wux::UIElement const& parent) {
@@ -7099,17 +7113,26 @@ void BuildRow(wux::UIElement const& parent) {
     };
 
     if (parent) {
+        Plate* p = GetRowPlate(parent);
         for (auto& icon : GetIcons(parent)) {
             float pitch = std::max(1.0f, icon.width + 2 * g_size.buttonMargin);
             RowItem item{winrt::make_weak(icon.element), icon.left + icon.width / 2, pitch};
             carryOver(item, [&](RowItem const& o) { return o.element.get() == icon.element; });
             g_row.push_back(item);
         }
+        for (size_t k = 0; p && k < p->extras.size() && !g_row.empty(); k++) {
+            auto& e = p->extras[k];
+            auto el = e.element.get();
+            if (!el) continue;
+            RowItem item{e.element, e.center, std::max(1.0f, e.width + 2 * g_size.buttonMargin)};
+            item.extra = true;
+            carryOver(item, [&](RowItem const& o) { return o.extra && o.element.get() == el; });
+            g_row.push_back(item);
+        }
         std::sort(g_row.begin(), g_row.end(),
                   [](RowItem const& a, RowItem const& b) { return a.center < b.center; });
         g_rowParent = winrt::make_weak(parent);
 
-        Plate* p = GetRowPlate(parent);
         for (int k = 0; p && k < kDockTiles && !g_row.empty(); k++) {
             auto& t = p->tiles[k];
             if (!t.button || t.button.Visibility() != Visibility::Visible) continue;
@@ -7127,7 +7150,11 @@ void BuildRow(wux::UIElement const& parent) {
     }
 
     for (auto& o : old) {
-        if (auto icon = o.element.get()) SetScale(icon, 1.0f);
+        if (o.extra) {
+            if (oldPlate) SetExtraShift(*oldPlate, o.element.get(), 0);
+        } else if (auto icon = o.element.get()) {
+            SetScale(icon, 1.0f);
+        }
         if (o.trash && oldPlate) SetTrashScale(*oldPlate, 1.0f, 0, 0);
         if (o.tile >= 0 && oldPlate) SetTileScale(oldPlate->tiles[o.tile], 1.0f, 0);
     }
@@ -7353,8 +7380,11 @@ void FitPlate(Plate& p, std::vector<Icon> const& icons, size_t dividers) {
     bool trash = (bool)p.trash;
     size_t items = icons.size() + (trash ? 1 : 0) + TileCount(p);
     if (g_windowsRoom.screen != screen) g_windowsRoom = {screen, 0};
+    // Only a tray that's always there is made room for: one the corner slides
+    // in goes over the dock for as long as it's in, as a menu would, however
+    // wide it is (other mods add players and graphs to it).
     auto trayRoom = [&] {
-        return (g_settings.tray == Show::Hidden ? 0 : TrayRoomFor(root, true)) +
+        return (g_settings.tray == Show::Visible ? TrayRoomFor(root, true) : 0) +
                g_windowsRoom.extra;
     };
 
@@ -7429,6 +7459,7 @@ void MeasurePlate(Plate& p) {
             if (el) el.Visibility(Visibility::Collapsed);
         }
         HideStrayDots(panel, icons);
+        ResetRowExtras(p);
         return;
     }
 
@@ -7440,6 +7471,12 @@ void MeasurePlate(Plate& p) {
         minTop = std::min(minTop, icon.top);
         maxBottom = std::max(maxBottom, icon.top + icon.height);
         widths += icon.width;
+    }
+    // The search box and the like are in the dock too, centered on its icons.
+    auto rowExtras = GetRowExtras(row);
+    for (auto& x : rowExtras) {
+        minLeft = std::min(minLeft, x.left);
+        maxRight = std::max(maxRight, x.left + x.width);
     }
 
     // Buttons are wider than their icons; the padding is from the icons.
@@ -7454,6 +7491,26 @@ void MeasurePlate(Plate& p) {
     p.top = (float)panel.ActualHeight() - g_size.bottomGap - height;
     float centerY = p.top + g_size.padY + g_size.icon / 2;
     float offsetY = centerY - (origin.Y + (minTop + maxBottom) / 2);
+
+    std::vector<RowExtra> extras;
+    for (auto& x : rowExtras) {
+        RowExtra e{winrt::make_weak(x.element), x.left + x.width / 2, x.width};
+        e.y = centerY - (origin.Y + x.top + x.height / 2);
+        for (auto& old : p.extras) {
+            if (old.element.get() == x.element) e.shift = old.shift;
+        }
+        NoteRowExtra(x.element);
+        SetTranslation(x.element, e.shift, e.y);
+        extras.push_back(e);
+    }
+    for (auto& old : p.extras) {
+        auto el = old.element.get();
+        if (!el || std::ranges::any_of(extras, [&](auto& e) { return e.element.get() == el; })) {
+            continue;
+        }
+        if (!FindButton(el)) SetTranslation(el, 0, 0);  // no longer in the row
+    }
+    p.extras = std::move(extras);
 
     auto& root = p.surface.root;
     double current = root.Height();  // NaN when new
@@ -7479,10 +7536,15 @@ void MeasurePlate(Plate& p) {
         if (divider.Visibility() != Visibility::Visible) divider.Visibility(Visibility::Visible);
     };
 
-    // The mod's buttons, past the bin's divider, and the bin past them.
+    // The mod's buttons, past the bin's divider, and the bin past them: past
+    // the last icon, or anything laid out after it.
+    Icon end = iconOf(layout.last);
+    for (auto& x : rowExtras) {
+        if (x.left + x.width > end.left + end.width) end = x;
+    }
     float trayRoom = 0;
     if (TileCount(p) > 0) {
-        auto& last = iconOf(layout.last);
+        auto& last = end;
         float first = last.left + last.width + g_size.buttonMargin +
                       (p.divider ? TrashDividerSpace() : 0) + g_size.trashSlot / 2;
         if (p.divider) first -= kTrashShift * g_size.icon / kDefaultIconSize;
@@ -7500,7 +7562,7 @@ void MeasurePlate(Plate& p) {
 
     if (p.trash) {
         SizeTrash(p);  // the dock may have shrunk to fit, or grown back
-        auto& last = iconOf(layout.last);
+        auto& last = end;
         float size = g_size.icon * TrashIconScale();
         p.trashCenter = last.left + last.width + g_size.buttonMargin + TrashDividerSpace() +
                         g_size.trashSlot / 2 + trayRoom;
@@ -7693,6 +7755,7 @@ void EnsurePlate(wux::FrameworkElement const& button) {
 void RemovePlates() {
     for (auto& i : *g_indicators) RemoveDot(i);
     for (auto& p : *g_plates) {
+        ResetRowExtras(p);
         RemoveSurfaceBlur(p.surface);
         if (auto row = p.row.get().try_as<wux::FrameworkElement>()) {
             Try([&] { Release(row, wux::FrameworkElement::MarginProperty()); });
@@ -9239,7 +9302,7 @@ void UpdateLabel(Plate* p) {
         for (auto& item : g_row) {
             float at = item.center + item.shift;
             if (std::fabs(g_pointerX - at) > item.width * item.scale / 2) continue;
-            if (item.trash || item.tile >= 0 || item.element.get()) {
+            if (item.trash || item.tile >= 0 || (item.element.get() && !item.extra)) {
                 hovered = &item;
                 x = p->originX + at;
             }
@@ -10884,7 +10947,7 @@ void OnFrame() {
         auto& item = g_row[i];
         float d = std::fabs(g_pointerX - item.center);
         float target = 1.0f;
-        if (over && d < g_size.radius) {
+        if (over && d < g_size.radius && !item.extra) {
             float k = (std::cos(d / g_size.radius * 3.14159265f) + 1.0f) / 2.0f;
             target = 1.0f + (g_settings.scale - 1.0f) * k;
         }
@@ -10953,8 +11016,9 @@ void OnFrame() {
         }
 
         bool changed = scales[i] != item.scale || std::fabs(shift - item.shift) > 0.01f;
-        if (!changed || ((item.trash || item.tile >= 0) ? !plate : !icon)) continue;
-        if (item.trash) SetTrashScale(*plate, scales[i], shift, gapShift);
+        if (!changed || ((item.trash || item.tile >= 0 || item.extra) ? !plate : !icon)) continue;
+        if (item.extra) SetExtraShift(*plate, icon, shift);
+        else if (item.trash) SetTrashScale(*plate, scales[i], shift, gapShift);
         else if (item.tile >= 0) SetTileScale(plate->tiles[item.tile], scales[i], shift);
         else SetScale(icon, scales[i], shift);
         item.scale = scales[i];
@@ -11304,7 +11368,6 @@ void UpdatePolling() {
     } else {
         KillTimer(w, kPollTimer);
     }
-    if (s.tray != Show::HotCorner) g_trayPinned = false;
     if (s.tray != Show::HotCorner && g_trayRevealed) {
         g_trayRevealed = false;
         ApplyTrayFrames();
@@ -11420,9 +11483,7 @@ void OnPollTimer() {
         int zoneH = (int)((TrayRowSpan() + 8) * scale);
         bool overTray = p.x >= m.right - zoneW && p.y >= m.bottom - zoneH;
         bool reveal = g_trayRevealed;
-        if (g_trayPinned) {
-            reveal = true;  // kept by the tray button
-        } else if (inRight && !blocked) {
+        if (inRight && !blocked) {
             reveal = true;
             g_trayAwayTicks = 0;
         } else if (g_trayRevealed) {
@@ -11445,14 +11506,6 @@ void SetTrayRevealed(bool reveal) {
     else if (HWND w = g_modWindow) SetTimer(w, kTrayClipTimer, kTraySlideOutMs, nullptr);
 }
 
-void ToggleTrayPinned() {
-    if (g_settings.tray != Show::HotCorner) return;
-    g_trayPinned = !g_trayPinned;
-    g_trayAwayTicks = 0;
-    SetTrayRevealed(g_trayPinned);
-    UpdateTileGlyphs();
-}
-
 // =============================================================================
 // SCANNING
 // =============================================================================
@@ -11460,6 +11513,89 @@ void ToggleTrayPinned() {
 
 std::vector<winrt::weak_ref<wux::FrameworkElement>> g_frames;
 int g_reapplyCount = 0;
+
+// ---- The tray's hidden icons (see DOCK BUTTONS) ----
+// Its "Show hidden icons" arrow, clicked as a screen reader would: its flyout
+// opens where the tray is laid out, slid out of view or not. Quick Settings
+// (Win+A) when there's no arrow (every icon shown, or a build that's moved it).
+
+bool IsTrayArrow(wux::FrameworkElement const& el, std::wstring_view type) {
+    auto lower = [](std::wstring t) {
+        std::ranges::transform(t, t.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+        return t;
+    };
+    if (lower(std::wstring(type)).find(L"chevron") != std::wstring::npos) return true;
+    std::wstring id{wux::Automation::AutomationProperties::GetAutomationId(el)};
+    return lower(id).find(L"chevron") != std::wstring::npos;
+}
+
+// Clicks `el`, or the button it's in, if it's one. A toggle button toggles.
+bool ClickAsButton(wux::FrameworkElement const& el) {
+    namespace peers = wux::Automation::Peers;
+    namespace provider = wux::Automation::Provider;
+    wux::DependencyObject at = el;
+    for (int up = 0; at && up < 5; up++, at = wuxm::VisualTreeHelper::GetParent(at)) {
+        auto ui = at.try_as<wux::UIElement>();
+        auto peer = ui ? peers::FrameworkElementAutomationPeer::CreatePeerForElement(ui) : nullptr;
+        if (!peer) continue;
+        if (auto p = peer.GetPattern(peers::PatternInterface::Invoke)) {
+            if (auto invoke = p.try_as<provider::IInvokeProvider>()) {
+                invoke.Invoke();
+                return true;
+            }
+        }
+        if (auto p = peer.GetPattern(peers::PatternInterface::Toggle)) {
+            if (auto toggle = p.try_as<provider::IToggleProvider>()) {
+                toggle.Toggle();
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Win+A, as if typed.
+void OpenQuickSettings() {
+    INPUT in[4]{};
+    for (auto& i : in) i.type = INPUT_KEYBOARD;
+    in[0].ki.wVk = VK_LWIN;
+    in[1].ki.wVk = 'A';
+    in[2].ki.wVk = 'A';
+    in[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    in[3].ki.wVk = VK_LWIN;
+    in[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(ARRAYSIZE(in), in, sizeof(INPUT));
+}
+
+void OpenTrayIcons() {
+    bool clicked = false;
+    std::wstring found;
+    for (auto& f : g_frames) {
+        auto frame = f.get();
+        auto root = frame ? frame.XamlRoot() : nullptr;
+        auto content = root ? root.Content() : nullptr;
+        if (!content || clicked) continue;
+        ForEachDescendant(content, 16, [&](wux::FrameworkElement const& el) {
+            if (clicked) return false;
+            auto type = winrt::get_class_name(el);
+            if (type == L"Taskbar.TaskbarFrame") return false;  // the dock
+            if (!IsTrayArrow(el, type)) return true;
+            if (el.Visibility() != Visibility::Visible) return false;
+            found = type;
+            clicked = ClickAsButton(el);
+            return !clicked;  // or a button inside it
+        });
+    }
+    static bool logged = false;
+    if (clicked) {
+        if (!logged) Wh_Log(L"The tray button opened the tray's hidden icons (%s)", found.c_str());
+    } else {
+        Wh_Log(L"The tray button found no hidden icons arrow%s%s, so opened Quick Settings",
+               found.empty() ? L"" : L" to click, only ", found.c_str());
+        OpenQuickSettings();
+    }
+    logged = true;
+}
 
 // ---- Keeping icons still ----
 // Windows bounces an app's icon as its windows open, close, minimize or are
@@ -12445,10 +12581,6 @@ void ScanTaskbars() {
         ForEachDescendant(frame, 12, [](wux::FrameworkElement const& el) {
             auto type = winrt::get_class_name(el);
             NoteElementKind(type);
-            if (IsWindowsSearch(el, type)) {
-                HideSearchBox(el);
-                return false;
-            }
             if (type == L"Taskbar.TaskListButton" || type == L"Taskbar.ExperienceToggleButton") {
                 ProcessButton(el);
                 return false;
@@ -13919,7 +14051,7 @@ POINT PreviewOffset(RECT const* rect) {
     float shift = 0;
     wux::FrameworkElement button{nullptr};
     for (auto& item : g_row) {
-        auto el = item.trash ? nullptr : item.element.get();
+        auto el = (item.trash || item.extra) ? nullptr : item.element.get();
         if (!el) continue;
         if (!button) button = el;
         float d = std::fabs(g_pointerX - item.center - item.shift);
@@ -15673,6 +15805,13 @@ std::optional<wf::Point> ScreenCenterInStart() {
                      (float)(((m.top + m.bottom) / 2.0 - window.top) / scale)};
 }
 
+void PlaceStart();
+struct FrameSizeWatch {
+    winrt::weak_ref<wux::FrameworkElement> element;
+    wux::FrameworkElement::SizeChanged_revoker revoker;
+};
+[[clang::no_destroy]] FrameSizeWatch g_startFrameSized;
+
 // The redesigned Start menu: a frame centered in Start's window, its margins
 // kept as Windows sets them, the top and bottom ones evened out. It's moved
 // onto the screen's center if the window's isn't (as when the dock takes room
@@ -15705,12 +15844,23 @@ void PlaceRedesignedStart(wux::FrameworkElement const& content) {
     vertical(frame);
     margin(frame);
 
-    // How far the screen's center is from the window's.
+    // How far the screen's center is from the window's, but no further than
+    // keeps the frame in the window: past its edge, Start's cut off (the window
+    // stops above the dock, and the menu's nearly as tall).
     wf::Point shift{};
     auto middle = ScreenCenterInStart();
     if (middle && content.ActualWidth() > 0 && content.ActualHeight() > 0) {
-        shift = {(float)(middle->X - content.ActualWidth() / 2),
-                 (float)(middle->Y - content.ActualHeight() / 2)};
+        wux::Thickness m = frame.Margin();
+        auto room = [](double window, double actual, double margins, double desired) {
+            double size = actual > 0 ? actual + margins : desired;
+            return (float)std::max(0.0, (window - size) / 2);
+        };
+        float roomX = room(content.ActualWidth(), frame.ActualWidth(), m.Left + m.Right,
+                           frame.DesiredSize().Width);
+        float roomY = room(content.ActualHeight(), frame.ActualHeight(), m.Top + m.Bottom,
+                           frame.DesiredSize().Height);
+        shift = {std::clamp((float)(middle->X - content.ActualWidth() / 2), -roomX, roomX),
+                 std::clamp((float)(middle->Y - content.ActualHeight() / 2), -roomY, roomY)};
     }
     Reapply translate = [shift](wux::FrameworkElement const& el) {
         auto current = el.RenderTransform().try_as<wuxm::TranslateTransform>();
@@ -15725,6 +15875,14 @@ void PlaceRedesignedStart(wux::FrameworkElement const& content) {
         Release(frame, wux::UIElement::RenderTransformProperty());
         Track(frame, wux::UIElement::RenderTransformProperty(), translate);
         translate(frame);
+    }
+    // Placed again as it's sized, as it may first be after this.
+    if (g_startFrameSized.element.get() != frame) {
+        g_startFrameSized.revoker = frame.SizeChanged(
+            winrt::auto_revoke, [](wf::IInspectable const&, wux::SizeChangedEventArgs const&) {
+                Try(PlaceStart, L"Start, resized");
+            });
+        g_startFrameSized.element = winrt::make_weak(frame);
     }
     g_startFrame = winrt::make_weak(frame);
 }
@@ -15928,6 +16086,8 @@ void ResetStartVisual() {
     g_startHeld = false;
     if (g_startFade) g_startFade.Stop();
     g_startFade = nullptr;
+    g_startFrameSized.revoker.revoke();
+    g_startFrameSized.element = nullptr;
     auto frame = std::exchange(g_startFrame, nullptr).get();
     if (!frame) return;
     auto visual = wuxh::ElementCompositionPreview::GetElementVisual(frame);
