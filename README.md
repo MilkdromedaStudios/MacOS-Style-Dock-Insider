@@ -255,13 +255,14 @@ mod's log says why, whenever the frosted glass is used instead.
 - **Windows' search box**, and anything else laid out with your apps (such
   as buttons other taskbar mods add), sits in the dock with the icons, and
   moves aside as they magnify.
-- **The System Tray button**, just before the Recycle Bin, opens the system
-  tray's hidden icons, as the tray's "Show hidden icons" arrow does, without
-  bringing the whole tray in ("System Tray Button"). If there's no arrow
-  (every icon is shown), it opens Quick Settings. It's there unless the tray
-  is always shown.
-- **The Recycle Bin** sits at the far end. Its icon shows when there's
-  something in it.
+- **The System Tray button**, a dark tile with an arrow at the dock's right
+  end, opens the system tray's hidden icons, as the tray's "Show hidden
+  icons" arrow does, without bringing the whole tray in ("System Tray
+  Button"). It's there unless the tray is always shown. With every tray icon
+  set to show, there's no arrow, and it does nothing.
+- **The Recycle Bin** sits at the far end if you turn on "Keep Recycle Bin
+  in Dock" (it's off by default). Its icon shows when there's something in
+  it.
   - Click it to open it.
   - Drop files on it to delete them. Windows asks first if they're too big
     to recycle.
